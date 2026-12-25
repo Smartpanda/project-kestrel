@@ -316,6 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var retryDeadline: Date?
     private var retryWorkItem: DispatchWorkItem?
     private var isNavigatingInitial = false
+    private var visibilityObservers: [NSObjectProtocol] = []
     private let lifecycleQueue = DispatchQueue(label: "io.github.smartpanda.project-kestrel.lifecycle", qos: .userInitiated)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -367,7 +368,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func applicationWillTerminate(_ notification: Notification) {
         retryWorkItem?.cancel()
+        for observer in visibilityObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        visibilityObservers.removeAll()
         runCtlSync(arguments: ["stop"], timeout: stopTimeoutSeconds)
+    }
+
+    private func pushHostVisibility() {
+        guard let window = window, let webView = webView else { return }
+        let occluded = !window.occlusionState.contains(.visible)
+        let focused = NSApp.isActive && window.isKeyWindow
+        let js = "window.__setKestrelHostVisibility && window.__setKestrelHostVisibility({ occluded: \(occluded), focused: \(focused) })"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func registerVisibilityObservers() {
+        guard let window = window else { return }
+        let nc = NotificationCenter.default
+        let names: [(Notification.Name, Any?)] = [
+            (NSWindow.didChangeOcclusionStateNotification, window),
+            (NSWindow.didBecomeKeyNotification, window),
+            (NSWindow.didResignKeyNotification, window),
+            (NSApplication.didBecomeActiveNotification, NSApp),
+            (NSApplication.didResignActiveNotification, NSApp),
+        ]
+        for (name, obj) in names {
+            let token = nc.addObserver(forName: name, object: obj, queue: .main) { [weak self] _ in
+                self?.pushHostVisibility()
+            }
+            visibilityObservers.append(token)
+        }
     }
 
     // MARK: - Setup
@@ -391,7 +422,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
         webView = WKWebView(frame: contentRect, configuration: config)
         webView.autoresizingMask = [.width, .height]
-        webView.setValue(false, forKey: "drawsBackground")
         if #available(macOS 13.3, *) {
             webView.isInspectable = true
         }
@@ -399,6 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         webView.uiDelegate = self
 
         window.contentView = webView
+        registerVisibilityObservers()
     }
 
     private func setupMenuBar() {
@@ -712,6 +743,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         if let loaded = webView.url, validatedLocalURL(loaded.absoluteString) != nil {
             currentTargetURL = loaded
         }
+        pushHostVisibility()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

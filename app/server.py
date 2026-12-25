@@ -564,10 +564,48 @@ class EventHub:
         if self._last_event_mono is None:
             return None, False
         age_s = round(max(0.0, time.monotonic() - self._last_event_mono), 2)
+        cur_state = self._current["state"]
         stalled = bool(
-            self._current["state"] in ("THINKING", "EXECUTING") and age_s >= 90.0
+            (cur_state in ("THINKING", "EXECUTING") and age_s >= 90.0)
+            or (
+                cur_state == "SUBAGENT"
+                and age_s >= SUBAGENT_TTL_S
+                and len(self._subagents) == 0
+            )
         )
         return age_s, stalled
+
+    def _decay_stale_state_locked(
+        self, now_s: float, now_ms: int
+    ) -> bool:
+        cur_state = str(self._current.get("state") or "")
+        if cur_state not in ("THINKING", "EXECUTING", "SUBAGENT"):
+            return False
+        if self._subagents:
+            return False
+        if any(self._is_main_running_locked(c, now_ms) for c in self._chats.values()):
+            return False
+        if self._last_event_mono is not None:
+            elapsed_ms = max(0.0, (now_s - self._last_event_mono) * 1000.0)
+        elif self._last_event_wall_ms is not None:
+            elapsed_ms = max(0.0, float(now_ms - self._last_event_wall_ms))
+        else:
+            return False
+        if elapsed_ms < SUBAGENT_TTL_S * 1000.0:
+            return False
+        self._current["state"] = "IDLE"
+        target_cid = str(self._current.get("conversation_id") or "")
+        active_cid = (
+            self._pinned_id
+            if (self._pin_mode == "pinned" and self._pinned_id)
+            else self._active_id
+        )
+        for cid in (target_cid, active_cid or ""):
+            if cid and cid in self._chats:
+                chat = self._chats[cid]
+                if str(chat.get("state") or "") in ("THINKING", "EXECUTING", "SUBAGENT"):
+                    chat["state"] = "IDLE"
+        return True
 
     def _prune_stale_agents_locked(
         self, now_s: float | None = None, now_ms: int | None = None
@@ -602,6 +640,8 @@ class EventHub:
                 if pstate is not None:
                     pstate["active_children"].discard(sid)
                 changed = True
+        if self._decay_stale_state_locked(now_s, now_ms):
+            changed = True
         return changed
 
     def _is_main_running_locked(self, chat: dict[str, Any], now_ms: int) -> bool:
@@ -1441,6 +1481,7 @@ class EventHub:
     def health(self) -> dict[str, Any]:
         with self._lock:
             pin = self._pin_obj_locked()
+            agents_summary = self._agents_summary_locked()
             age_s, stalled = self._last_event_age_locked()
             return {
                 "ok": True,
@@ -1457,7 +1498,7 @@ class EventHub:
                 "pinned_id": pin["pinned_id"],
                 "active_id": pin["active_id"],
                 "tracked_chats": len(self._chats),
-                "agents": self._agents_summary_locked(),
+                "agents": agents_summary,
                 "ui_version": _ui_version(),
                 "last_event_ts": self._last_event_wall_ms,
                 "last_event_age_s": age_s,
@@ -2195,6 +2236,23 @@ def _run_self_test() -> int:
                 unexpected = None
             assert unexpected is None, f"Unexpected event after cancelled hold: {unexpected}"
             assert hub2.health()["state"] == "THINKING"
+            # Verify stale SUBAGENT -> IDLE decay when no subagents/mains remain active
+            hub2.validate_and_publish(
+                {
+                    "state": "SUBAGENT",
+                    "tool": "subagent",
+                    "task": "stale-check",
+                    "conversation_id": "hold-1",
+                }
+            )
+            with hub2._lock:
+                hub2._subagents.clear()
+                hub2._pending_sub_spawns.clear()
+                hub2._last_event_mono = time.monotonic() - (SUBAGENT_TTL_S + 5.0)
+                if "hold-1" in hub2._chats:
+                    hub2._chats["hold-1"]["updated_ts"] = int(time.time() * 1000) - int((MAIN_ACTIVE_TTL_MS + 5000))
+            assert hub2.health()["state"] == "IDLE", "stale SUBAGENT did not decay to IDLE"
+            assert hub2._chats["hold-1"]["state"] == "IDLE", "stale chat state did not decay to IDLE"
         finally:
             if q2 is not None:
                 hub2.unsubscribe(q2)

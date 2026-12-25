@@ -364,8 +364,9 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
+    overflow: hidden;
   }
 
   .brand-mark {
@@ -1547,7 +1548,6 @@
     transform: scaleX(0);
     background: rgba(var(--accent-rgb), 0.18);
     transition: transform 920ms var(--ease-fui);
-    will-change: transform;
     z-index: 1;
   }
 
@@ -1558,7 +1558,6 @@
     transform: scaleX(0);
     background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.22), rgba(var(--accent-rgb), 0.44));
     transition: transform 220ms var(--ease-fui), background 180ms var(--ease-fui);
-    will-change: transform;
     z-index: 2;
   }
 
@@ -1861,7 +1860,6 @@
     transform: scaleY(0);
     background: var(--line-quiet);
     transition: transform 180ms var(--ease-fui), background-color 140ms var(--ease-fui), opacity 140ms var(--ease-fui);
-    will-change: transform;
   }
 
   .flux-slot[data-empty="1"] .flux-bar {
@@ -1982,7 +1980,6 @@
     transform: scaleX(0);
     background: rgba(var(--eva-idle-rgb), 0.28);
     transition: transform 200ms var(--ease-fui), background-color 160ms var(--ease-fui);
-    will-change: transform;
   }
 
   .ctx-fill[data-band="approach"] { background: rgba(var(--eva-think-rgb), 0.34); }
@@ -2682,6 +2679,26 @@
       gap: 4px;
       padding: 0;
     }
+  }
+
+  /* Unified compositor freeze when quiet, occluded, lab deck, or modal open */
+  body[data-quiet="1"] .hazard-strip,
+  body[data-quiet="1"] .strike-badge,
+  body[data-quiet="1"] .exec-marquee-track,
+  body[data-quiet="1"] .agent-row,
+  body.is-occluded *,
+  body[data-deck="lab"] .hazard-strip,
+  body[data-deck="lab"] .strike-badge,
+  body.has-modal-open .hazard-strip,
+  body.has-modal-open .strike-badge {
+    animation-play-state: paused !important;
+  }
+
+  /* Smooth unfocused peripheral dimming without hard compositor stall */
+  body.is-unfocused .hazard-strip,
+  body.is-unfocused .exec-marquee-track {
+    opacity: 0.78;
+    transition: opacity 320ms var(--ease-fui);
   }
 
   /* TBI / Vestibular Safety: honor reduced motion strictly */
@@ -3627,6 +3644,9 @@
     if (typeof rebuildSandPalette === "function") {
       rebuildSandPalette(activeThemePalette);
     }
+    if (typeof invalidateCanvasCaches === "function") {
+      invalidateCanvasCaches();
+    }
     if (typeof mStaticDirty !== "undefined") {
       mStaticDirty = true;
       if (typeof mLayout !== "undefined" && mLayout.valid) {
@@ -3647,6 +3667,9 @@
     }
     if (opts.prime !== false && typeof drawFrame === "function" && typeof anim !== "undefined") {
       drawFrame(0);
+    }
+    if (opts.prime !== false && typeof wakeHudLoop === "function") {
+      wakeHudLoop();
     }
   }
 
@@ -4903,6 +4926,7 @@
       catch (_) {}
     }
     updateMuteUI();
+    if (typeof wakeHudLoop === "function") wakeHudLoop();
     if (store.muted) {
       if (sfxBus && audioCtx) {
         glideParam(sfxBus.masterOut.gain, 0, audioCtx.currentTime || 0, 0.022);
@@ -5034,11 +5058,21 @@
 
   function computeQuietState(nowMs) {
     if (store.sseMode !== "LIVE") return true;
+    const runningTotal = (store.agents && store.agents.running_total) || 0;
     const active = getActiveChat();
     if (active) {
       const aSt = String(active.state || "IDLE").toUpperCase();
       const aAge = getChatAgeMs(active, nowMs);
       if ((aSt === "THINKING" || aSt === "EXECUTING") && aAge !== null && aAge >= 90000) {
+        return true;
+      }
+      if (aSt === "SUBAGENT" && aAge !== null && aAge >= (runningTotal === 0 ? 90000 : 120000)) {
+        return true;
+      }
+    }
+    if (store.state === "SUBAGENT") {
+      const evAge = store.lastEventTs === null ? Infinity : (nowMs - store.lastEventTs);
+      if (evAge >= (runningTotal === 0 ? 90000 : 120000)) {
         return true;
       }
     }
@@ -5502,6 +5536,7 @@
     renderLog();
     updateQuietAndFreshness(false);
     syncDroneState(state, store.agents);
+    if (typeof wakeHudLoop === "function") wakeHudLoop();
 
     if (state === "COMPLETE" && !silent) {
       anim.completeBurst = 1.0;
@@ -5679,9 +5714,23 @@
 
   function updateQuietAndFreshness(refreshInPlace = false) {
     const nowMs = Date.now();
+    const wasQuiet = Boolean(store.quiet);
     const quiet = computeQuietState(nowMs);
     store.quiet = quiet;
     elBody.dataset.quiet = quiet ? "1" : "0";
+    if (quiet && typeof cymatics !== "undefined") {
+      cymatics.targetDrive = 0;
+    } else if (wasQuiet && !quiet) {
+      if (typeof onCymaticState === "function") {
+        onCymaticState(store.state, 0);
+      }
+    }
+    if (quiet !== wasQuiet && typeof wakeHudLoop === "function") {
+      wakeHudLoop();
+    }
+    if (typeof syncHudBotRight === "function") {
+      syncHudBotRight();
+    }
     checkIdleDroneTimeout(nowMs);
     renderOpClock(nowMs);
     renderChatLinkHeader(nowMs);
@@ -6248,6 +6297,7 @@
           ingestAgents(data.agents, store.state);
         }
         renderChatLinkUI();
+        if (typeof wakeHudLoop === "function") wakeHudLoop();
       } catch (_) {}
     });
 
@@ -6541,6 +6591,21 @@
   // Pre-allocated wingman labels
   const DRONE_LABELS = ["P-01", "P-02", "P-03"];
 
+  const vernierCacheCanvas = document.createElement("canvas");
+  const vernierCacheCtx = vernierCacheCanvas.getContext("2d");
+  let vernierCacheKey = "";
+
+  const hexCacheCanvas = document.createElement("canvas");
+  const hexCacheCtx = hexCacheCanvas.getContext("2d");
+  let hexCacheKey = "";
+  let hexCacheDirty = true;
+
+  function invalidateCanvasCaches() {
+    vernierCacheKey = "";
+    hexCacheKey = "";
+    hexCacheDirty = true;
+  }
+
   function resizeCanvas() {
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(1, Math.floor(rect.width));
@@ -6552,7 +6617,9 @@
     canvas.width = Math.floor(w * dpr);
     canvas.height = Math.floor(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    invalidateCanvasCaches();
     drawFrame(0);
+    if (typeof wakeHudLoop === "function") wakeHudLoop();
   }
 
   const ro = new ResizeObserver(() => resizeCanvas());
@@ -6560,7 +6627,7 @@
 
   function advanceHexTelemetry(dt, cadence = 0.08) {
     anim.hexTick += dt;
-    if (anim.hexTick < cadence) return;
+    if (anim.hexTick < cadence) return false;
     anim.hexTick = 0;
     const seed = Math.floor(anim.t * 1000);
     for (let c = 0; c < HEX_COL_COUNT; c++) {
@@ -6572,6 +6639,8 @@
       const v2 = (seed * 3 + c * 13) & 15;
       col[0] = HEX_CHARS[v1] + HEX_CHARS[v2];
     }
+    hexCacheDirty = true;
+    return true;
   }
 
   function rHash(a, b) {
@@ -6625,38 +6694,71 @@
     const botY = h - Math.max(58, h * 0.18);
     const span = Math.max(60, botY - topY);
     const gr = pal.grid;
-
-    // Left 28px CTX Altitude Tape (0..100K, 65K amber gate, 85K vermilion lock)
     const lx = 8;
     const lw = 26;
-    ctx.strokeStyle = `rgba(${gr[0]},${gr[1]},${gr[2]},0.24)`;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(lx + lw, topY);
-    ctx.lineTo(lx + lw, botY);
-    for (let i = 0; i <= 10; i++) {
-      const y = botY - (i / 10) * span;
-      const tickLen = (i % 5 === 0) ? 10 : 5;
-      ctx.moveTo(lx + lw - tickLen, y);
-      ctx.lineTo(lx + lw, y);
+    const rx = w - 34;
+    const rw = 26;
+    const segs = 16;
+    const gap = 2;
+    const segH = Math.max(2, (span - (segs - 1) * gap) / segs);
+
+    // Offscreen static Vernier frame cache (invalidated on resize / theme change)
+    const dpr = anim.dpr || 1;
+    const vKey = `${w}x${h}@${dpr}:${store.theme}`;
+    if (vernierCacheCtx && vernierCacheKey !== vKey) {
+      vernierCacheKey = vKey;
+      vernierCacheCanvas.width = Math.max(1, Math.floor(w * dpr));
+      vernierCacheCanvas.height = Math.max(1, Math.floor(h * dpr));
+      vernierCacheCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      vernierCacheCtx.clearRect(0, 0, w, h);
+
+      vernierCacheCtx.strokeStyle = `rgba(${gr[0]},${gr[1]},${gr[2]},0.24)`;
+      vernierCacheCtx.lineWidth = 1;
+      vernierCacheCtx.beginPath();
+      vernierCacheCtx.moveTo(lx + lw, topY);
+      vernierCacheCtx.lineTo(lx + lw, botY);
+      for (let i = 0; i <= 10; i++) {
+        const y = botY - (i / 10) * span;
+        const tickLen = (i % 5 === 0) ? 10 : 5;
+        vernierCacheCtx.moveTo(lx + lw - tickLen, y);
+        vernierCacheCtx.lineTo(lx + lw, y);
+      }
+      vernierCacheCtx.stroke();
+
+      const y65 = botY - 0.65 * span;
+      const y85 = botY - 0.85 * span;
+      vernierCacheCtx.strokeStyle = `rgba(${pal.think[0]},${pal.think[1]},${pal.think[2]},0.85)`;
+      vernierCacheCtx.beginPath();
+      vernierCacheCtx.moveTo(lx + 4, y65);
+      vernierCacheCtx.lineTo(lx + lw + 3, y65);
+      vernierCacheCtx.stroke();
+      vernierCacheCtx.strokeStyle = `rgba(${pal.exec[0]},${pal.exec[1]},${pal.exec[2]},0.92)`;
+      vernierCacheCtx.beginPath();
+      vernierCacheCtx.moveTo(lx + 2, y85);
+      vernierCacheCtx.lineTo(lx + lw + 4, y85);
+      vernierCacheCtx.stroke();
+
+      vernierCacheCtx.font = "700 8px 'Share Tech Mono', monospace";
+      vernierCacheCtx.textAlign = "left";
+      vernierCacheCtx.textBaseline = "bottom";
+      vernierCacheCtx.fillStyle = `rgba(${gr[0]},${gr[1]},${gr[2]},0.72)`;
+      vernierCacheCtx.fillText("CTX", lx + 2, topY - 4);
+
+      vernierCacheCtx.fillStyle = `rgba(${gr[0]},${gr[1]},${gr[2]},0.11)`;
+      for (let i = 0; i < segs; i++) {
+        const sy = botY - (i + 1) * segH - i * gap;
+        vernierCacheCtx.fillRect(rx + 6, sy, 12, segH);
+      }
+      vernierCacheCtx.textAlign = "right";
+      vernierCacheCtx.textBaseline = "bottom";
+      vernierCacheCtx.fillStyle = `rgba(${gr[0]},${gr[1]},${gr[2]},0.72)`;
+      vernierCacheCtx.fillText("FLX", rx + rw - 2, topY - 4);
     }
-    ctx.stroke();
+    if (vernierCacheCtx) {
+      ctx.drawImage(vernierCacheCanvas, 0, 0, w, h);
+    }
 
-    // 65K & 85K gate ticks
-    const y65 = botY - 0.65 * span;
-    const y85 = botY - 0.85 * span;
-    ctx.strokeStyle = `rgba(${pal.think[0]},${pal.think[1]},${pal.think[2]},0.85)`;
-    ctx.beginPath();
-    ctx.moveTo(lx + 4, y65);
-    ctx.lineTo(lx + lw + 3, y65);
-    ctx.stroke();
-    ctx.strokeStyle = `rgba(${pal.exec[0]},${pal.exec[1]},${pal.exec[2]},0.92)`;
-    ctx.beginPath();
-    ctx.moveTo(lx + 2, y85);
-    ctx.lineTo(lx + lw + 4, y85);
-    ctx.stroke();
-
-    // Filled altitude column + fixed datum marker
+    // Dynamic CTX altitude column + fixed datum marker
     const ctxFrac = Math.max(0, Math.min(1, anim.ctxSmooth / CTX_MAX));
     const fillH = ctxFrac * span;
     const barRgb = anim.ctxSmooth >= CTX_LOCK ? pal.exec : (anim.ctxSmooth >= CTX_APPROACH ? pal.think : pal.idle);
@@ -6668,19 +6770,11 @@
 
     ctx.font = "700 8px 'Share Tech Mono', monospace";
     ctx.textAlign = "left";
-    ctx.textBaseline = "bottom";
-    ctx.fillStyle = `rgba(${gr[0]},${gr[1]},${gr[2]},0.72)`;
-    ctx.fillText("CTX", lx + 2, topY - 4);
     ctx.textBaseline = "top";
     ctx.fillStyle = `rgba(${barRgb[0]},${barRgb[1]},${barRgb[2]},0.95)`;
     ctx.fillText(`${(anim.ctxSmooth / 1000).toFixed(1)}K`, lx + 1, botY + 4);
 
-    // Right 28px FLUX 16-segment peak-hold impulse ladder (log10)
-    const rx = w - 34;
-    const rw = 26;
-    const segs = 16;
-    const gap = 2;
-    const segH = Math.max(2, (span - (segs - 1) * gap) / segs);
+    // Dynamic FLX lit segments + peak-hold marker
     const fluxNorm = Math.max(0, Math.min(1, anim.fluxSmooth));
     const peakNorm = Math.max(0, Math.min(1, anim.fluxPeak));
     const litSegs = Math.round(fluxNorm * segs);
@@ -6688,26 +6782,18 @@
 
     for (let i = 0; i < segs; i++) {
       const sy = botY - (i + 1) * segH - i * gap;
-      const isLit = i < litSegs;
-      const isPeak = peakNorm > 0.04 && i === peakIdx;
-      const segRgb = i >= 13 ? pal.exec : (i >= 9 ? pal.think : pal.idle);
-      if (isLit) {
+      if (i < litSegs) {
+        const segRgb = i >= 13 ? pal.exec : (i >= 9 ? pal.think : pal.idle);
         ctx.fillStyle = `rgba(${segRgb[0]},${segRgb[1]},${segRgb[2]},0.84)`;
         ctx.fillRect(rx + 6, sy, 12, segH);
-      } else {
-        ctx.fillStyle = `rgba(${gr[0]},${gr[1]},${gr[2]},0.11)`;
-        ctx.fillRect(rx + 6, sy, 12, segH);
       }
-      if (isPeak) {
+      if (peakNorm > 0.04 && i === peakIdx) {
         ctx.fillStyle = `rgba(${pal.text[0]},${pal.text[1]},${pal.text[2]},0.95)`;
         ctx.fillRect(rx + 4, sy - 0.5, 16, 1.5);
       }
     }
     ctx.font = "700 8px 'Share Tech Mono', monospace";
     ctx.textAlign = "right";
-    ctx.textBaseline = "bottom";
-    ctx.fillStyle = `rgba(${gr[0]},${gr[1]},${gr[2]},0.72)`;
-    ctx.fillText("FLX", rx + rw - 2, topY - 4);
     ctx.textBaseline = "top";
     ctx.fillStyle = `rgba(${pal.idle[0]},${pal.idle[1]},${pal.idle[2]},0.9)`;
     ctx.fillText(`${Math.round(fluxNorm * 100)}%`, rx + rw - 2, botY + 4);
@@ -6761,29 +6847,43 @@
     const thMid = pal.thinkMid;
     const thHi = pal.thinkHi;
 
-    // 1. Cascading hex telemetry confined to inner side-wells (offset clear of Vernier tapes)
-    if (w >= 490) {
-      ctx.font = "10px 'Share Tech Mono', 'SF Mono', Menlo, Consolas, monospace";
-      ctx.textAlign = "left";
-      ctx.textBaseline = "top";
-      const halfCols = HEX_COL_COUNT / 2;
-      const topPad = 56;
-      const rowH = Math.max(14, (h - 116) / HEX_ROWS);
-      for (let c = 0; c < HEX_COL_COUNT; c++) {
-        const isRight = c >= halfCols;
-        const localIdx = isRight ? c - halfCols : c;
-        const x = isRight
-          ? w - 42 - (halfCols - localIdx) * 18
-          : 44 + localIdx * 18;
-        const col = hexGrid[c];
-        for (let r = 0; r < HEX_ROWS; r++) {
-          const fade = (1 - r / HEX_ROWS) * 0.72 + 0.12;
-          ctx.fillStyle = r === 0
-            ? `rgba(${thHi[0]},${thHi[1]},${thHi[2]},${(alpha * 0.9).toFixed(3)})`
-            : `rgba(${th[0]},${th[1]},${th[2]},${(alpha * fade * 0.55).toFixed(3)})`;
-          ctx.fillText(col[r], x, topPad + r * rowH);
+    // 1. Cascading hex telemetry cached offscreen (re-baked on hex tick / resize / theme)
+    if (w >= 490 && hexCacheCtx) {
+      const dpr = anim.dpr || 1;
+      const hKey = `${w}x${h}@${dpr}:${store.theme}`;
+      if (hexCacheDirty || hexCacheKey !== hKey) {
+        hexCacheKey = hKey;
+        hexCacheDirty = false;
+        hexCacheCanvas.width = Math.max(1, Math.floor(w * dpr));
+        hexCacheCanvas.height = Math.max(1, Math.floor(h * dpr));
+        hexCacheCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        hexCacheCtx.clearRect(0, 0, w, h);
+        hexCacheCtx.font = "10px 'Share Tech Mono', 'SF Mono', Menlo, Consolas, monospace";
+        hexCacheCtx.textAlign = "left";
+        hexCacheCtx.textBaseline = "top";
+        const halfCols = HEX_COL_COUNT / 2;
+        const topPad = 56;
+        const rowH = Math.max(14, (h - 116) / HEX_ROWS);
+        for (let c = 0; c < HEX_COL_COUNT; c++) {
+          const isRight = c >= halfCols;
+          const localIdx = isRight ? c - halfCols : c;
+          const x = isRight
+            ? w - 42 - (halfCols - localIdx) * 18
+            : 44 + localIdx * 18;
+          const col = hexGrid[c];
+          for (let r = 0; r < HEX_ROWS; r++) {
+            const fade = (1 - r / HEX_ROWS) * 0.72 + 0.12;
+            hexCacheCtx.fillStyle = r === 0
+              ? `rgba(${thHi[0]},${thHi[1]},${thHi[2]},0.900)`
+              : `rgba(${th[0]},${th[1]},${th[2]},${(fade * 0.55).toFixed(3)})`;
+            hexCacheCtx.fillText(col[r], x, topPad + r * rowH);
+          }
         }
       }
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(hexCacheCanvas, 0, 0, w, h);
+      ctx.restore();
     }
 
     // 2. Radiating vector nodes around focal core
@@ -7309,6 +7409,9 @@
     ctx.stroke();
   }
 
+  let lodBlend = document.hasFocus() ? 0 : 1;
+  let lastLodTs = 0;
+
   function drawFrame(dt) {
     const reduced = reduceMotionQuery.matches;
     const pal = activeThemePalette;
@@ -7353,8 +7456,9 @@
       if (anim.fluxImpulse < 0.002) anim.fluxImpulse = 0;
     }
 
-    // Continuous motionScale (IDLE lifted 0.06 -> 0.48; strictly 0 under reduced motion)
-    const targetScale = reduced ? 0 : (store.state === "IDLE" ? 0.48 : 1.0);
+    // Continuous motionScale (IDLE lifted 0.06 -> 0.48; strictly 0 under reduced motion or quiet; soft calm when unfocused)
+    const focusMotionFactor = 1 - 0.32 * lodBlend;
+    const targetScale = (reduced || store.quiet) ? 0 : ((store.state === "IDLE" ? 0.48 : 1.0) * focusMotionFactor);
     const mLerp = dt > 0 ? 1 - Math.exp(-dt / 0.55) : 1;
     anim.motionScale += (targetScale - anim.motionScale) * mLerp;
     const scaledDt = dt * anim.motionScale;
@@ -7439,6 +7543,7 @@
   const gvy   = new Float32Array(GRAIN_COUNT);
   const gSeed = new Float32Array(GRAIN_COUNT);
   const gTier = new Uint8Array(GRAIN_COUNT);
+  const gOnRidge = new Uint8Array(GRAIN_COUNT);
 
   // Zero-GC 24-bucket linked lists (6 tiers x [ridge, drift, underRidge, underDrift])
   const bucketHead = new Int32Array(24);
@@ -7789,9 +7894,10 @@
     }
 
     const tokBoost = tokens > 0 ? Math.min(0.18, Math.log1p(tokens) * 0.02) : 0;
-    setCymaticMode(mode, Math.min(1, mode.drive + tokBoost));
+    setCymaticMode(mode, store.quiet ? 0 : Math.min(1, mode.drive + tokBoost));
     cymatics.settled = false;
     mStaticDirty = true;
+    if (typeof wakeHudLoop === "function") wakeHudLoop();
   }
 
   function onCymaticAgents(ag) {
@@ -7888,7 +7994,7 @@
     if (mLayout.valid) renderChladni();
   }
 
-  function renderChladni() {
+  function renderChladni(useCachedRidge = false) {
     if (!mctx || !mLayout.valid) return;
     const w = mLayout.w;
     const h = mLayout.h;
@@ -7912,8 +8018,14 @@
           break;
         }
       }
-      evalBlendedChladni((sx - ox) * invScale, (sy - oy) * invScale);
-      const onRidge = Math.abs(_cw) < 0.145;
+      let onRidge;
+      if (useCachedRidge) {
+        onRidge = gOnRidge[i] === 1;
+      } else {
+        evalBlendedChladni((sx - ox) * invScale, (sy - oy) * invScale);
+        onRidge = Math.abs(_cw) < 0.145;
+        gOnRidge[i] = onRidge ? 1 : 0;
+      }
       const zone = under ? (onRidge ? 2 : 3) : (onRidge ? 0 : 1);
       const bIdx = (gTier[i] * 4) + zone;
       bucketNext[i] = bucketHead[bIdx];
@@ -7963,7 +8075,7 @@
       return;
     }
 
-    const safeDt = Math.max(0, Math.min(0.05, dt));
+    const safeDt = Math.max(0, Math.min(0.085, dt));
     const dtScale = safeDt * 60;
 
     if (cymatics.morphT < 1) {
@@ -8000,6 +8112,7 @@
       evalBlendedChladni((sx - ox) * invScale, (sy - oy) * invScale);
       const wVal = _cw;
       const absW = wVal < 0 ? -wVal : wVal;
+      gOnRidge[i] = absW < 0.145 ? 1 : 0;
       const w2 = wVal * wVal;
       const bandPull = w2 / (w2 + 0.008);
       const pull = wVal * gradStrength * bandPull;
@@ -8055,13 +8168,13 @@
       gvy.fill(0);
       cymatics.rmsSpeed = 0;
       cymatics.morphT = 1;
-      renderChladni();
+      renderChladni(true);
       cymatics.settled = true;
       cymatics.lastFrameMs = performance.now() - t0;
       return;
     }
 
-    renderChladni();
+    renderChladni(true);
     cymatics.lastFrameMs = performance.now() - t0;
   }
 
@@ -8074,13 +8187,13 @@
       mLayout.valid = false;
       return;
     }
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, (typeof hostFocused === "boolean" && !hostFocused) ? 1 : 1.5);
     if (mLayout.w !== w || mLayout.h !== h || mLayout.dpr !== dpr) {
       mLayout.w = w;
       mLayout.h = h;
       mLayout.dpr = dpr;
-      elMachineCanvas.width = Math.floor(w * dpr);
-      elMachineCanvas.height = Math.floor(h * dpr);
+      elMachineCanvas.width = Math.max(1, Math.round(w * dpr));
+      elMachineCanvas.height = Math.max(1, Math.round(h * dpr));
     }
     mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     mLayout.plateScale = Math.max(w, h);
@@ -8138,6 +8251,7 @@
       mStaticDirty = true;
       renderChladni();
     }
+    if (typeof wakeHudLoop === "function") wakeHudLoop();
   }
 
   function scheduleMachineMeasure() {
@@ -8181,9 +8295,67 @@
     layoutValid: mLayout.valid,
     telemetryCanvasHeight: Math.round(mLayout.telemetryH),
     radarCanvasHeight: Math.round(anim.height),
+    lodBlend: Number(lodBlend.toFixed(4)),
+    hostFocused,
+    hudFrozen,
+    mDpr: mLayout.dpr,
     horizOverflowPx: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     vertOverflowPx: document.documentElement.scrollHeight - document.documentElement.clientHeight
   });
+
+  let hostOccluded = false;
+  let hostFocused = document.hasFocus();
+  let lastDrawTs = 0;
+  let hudRafId = 0;
+  let hudFrozen = false;
+
+  function applyVisibilityClasses() {
+    elBody.classList.toggle("is-occluded", hostOccluded);
+    elBody.classList.toggle("is-unfocused", !hostFocused);
+  }
+
+  function wakeHudLoop() {
+    hudFrozen = false;
+    if (document.hidden || window.__KESTREL_HUD_PAUSED || hostOccluded) return;
+    if (!hudRafId) {
+      anim.lastTs = 0;
+      lastDrawTs = 0;
+      hudRafId = requestAnimationFrame(loop);
+    }
+  }
+
+  window.__kestrelHudWake = wakeHudLoop;
+  window.__setKestrelHostVisibility = ({ occluded, focused } = {}) => {
+    const prevFocused = hostFocused;
+    if (typeof occluded === "boolean") hostOccluded = occluded;
+    if (typeof focused === "boolean") hostFocused = focused;
+    applyVisibilityClasses();
+    if (prevFocused !== hostFocused && Math.min(window.devicePixelRatio || 1, hostFocused ? 1.5 : 1) !== mLayout.dpr) {
+      scheduleMachineMeasure();
+    }
+    if (typeof syncHudBotRight === "function") syncHudBotRight();
+    if (!hostOccluded && !document.hidden && !window.__KESTREL_HUD_PAUSED) {
+      wakeHudLoop();
+    }
+  };
+
+  window.addEventListener("focus", () => {
+    hostFocused = true;
+    applyVisibilityClasses();
+    if (Math.min(window.devicePixelRatio || 1, 1.5) !== mLayout.dpr) scheduleMachineMeasure();
+    if (typeof syncHudBotRight === "function") syncHudBotRight();
+    wakeHudLoop();
+  });
+  window.addEventListener("blur", () => {
+    hostFocused = false;
+    applyVisibilityClasses();
+    if (Math.min(window.devicePixelRatio || 1, 1) !== mLayout.dpr) scheduleMachineMeasure();
+    if (typeof syncHudBotRight === "function") syncHudBotRight();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) wakeHudLoop();
+  });
+  applyVisibilityClasses();
 
   window.__KESTREL_HUD_PAUSED = Boolean(window.__KESTREL_HUD_PAUSED);
   window.__kestrelHudResize = () => {
@@ -8191,18 +8363,61 @@
     resizeCanvas();
     measureMachineLayout();
     drawFrame(0);
+    wakeHudLoop();
   };
 
   function loop(ts) {
-    if (!document.hidden && !window.__KESTREL_HUD_PAUSED) {
-      const dt = anim.lastTs ? Math.min(0.05, (ts - anim.lastTs) / 1000) : 0;
-      anim.lastTs = ts;
-      drawFrame(dt);
-      stepAndDrawMachine(dt);
-    } else {
-      anim.lastTs = ts;
+    if (document.hidden || window.__KESTREL_HUD_PAUSED || hostOccluded) {
+      hudRafId = 0;
+      lastLodTs = 0;
+      return;
     }
-    requestAnimationFrame(loop);
+
+    const lodRawDt = lastLodTs ? Math.max(0, (ts - lastLodTs) / 1000) : 0;
+    lastLodTs = ts;
+    const lodTarget = hostFocused ? 0 : 1;
+    if (lodRawDt > 0 && lodBlend !== lodTarget) {
+      lodBlend += (lodTarget - lodBlend) * (1 - Math.exp(-lodRawDt / 0.45));
+      if (Math.abs(lodTarget - lodBlend) < 0.002) lodBlend = lodTarget;
+    }
+
+    const canFreezeQuiet =
+      store.quiet &&
+      cymatics.settled &&
+      !mStaticDirty &&
+      anim.motionScale < 0.005 &&
+      anim.feederPulse === 0 &&
+      anim.completeBurst === 0 &&
+      anim.fluxImpulse === 0;
+
+    if (canFreezeQuiet) {
+      anim.motionScale = 0;
+      if (!hudFrozen) {
+        drawFrame(0);
+        hudFrozen = true;
+      }
+      if (typeof syncHudBotRight === "function") syncHudBotRight();
+      hudRafId = 0;
+      return;
+    }
+
+    const baseMinMs = store.state === "IDLE" ? 28.5 : 0;
+    const unfocMinMs = store.state === "IDLE" ? 61.0 : 45.0;
+    const minFrameMs = baseMinMs + (unfocMinMs - baseMinMs) * lodBlend;
+
+    if (lastDrawTs && (ts - lastDrawTs) < minFrameMs) {
+      hudRafId = requestAnimationFrame(loop);
+      return;
+    }
+
+    const rawDt = anim.lastTs ? Math.max(0, (ts - anim.lastTs) / 1000) : 0;
+    const dt = Math.min(0.085, rawDt);
+    anim.lastTs = ts;
+    lastDrawTs = ts;
+    drawFrame(dt);
+    stepAndDrawMachine(dt);
+    if (typeof syncHudBotRight === "function") syncHudBotRight();
+    hudRafId = requestAnimationFrame(loop);
   }
 
   // ---------------------------------------------------------------------------
@@ -8213,7 +8428,18 @@
   renderQuota();
   renderCounters();
   const syncHudBotRight = () => {
-    const next = reduceMotionQuery.matches ? "減速動作 · 照準固定 REDUCED" : "同期 60HZ · 照準稼働 DIVE-SIGHT";
+    let next;
+    if (reduceMotionQuery.matches) {
+      next = "減速動作 · 照準固定 REDUCED";
+    } else if (store.quiet || hudFrozen) {
+      next = "同期 0HZ · 静寂停止 SPIN-DOWN";
+    } else if (!hostFocused) {
+      next = "省電力 LOD · 背景巡航 STANDBY";
+    } else if (store.state === "IDLE") {
+      next = "同期 30HZ · 待機巡航 STANDBY";
+    } else {
+      next = "同期 60HZ · 照準稼働 DIVE-SIGHT";
+    }
     if (anim.lastHudBotRight !== next) {
       anim.lastHudBotRight = next;
       elHudBotRight.textContent = next;
@@ -8248,6 +8474,7 @@
       }
     }
     drawFrame(0);
+    wakeHudLoop();
   });
 
   // Prime deterministic initial frame immediately
@@ -8256,7 +8483,7 @@
   updateQuietAndFreshness(false);
   resizeCanvas();
   measureMachineLayout();
-  requestAnimationFrame(loop);
+  wakeHudLoop();
   setInterval(() => updateQuietAndFreshness(true), 2000);
   connectSSE();
   if (window.location.protocol !== "file:") {

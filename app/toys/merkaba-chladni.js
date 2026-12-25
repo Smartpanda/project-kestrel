@@ -1394,9 +1394,9 @@
         const pitchWander = 0.0011 * w1 + 0.0007 * w3;
         dst.fundHz = f * (1 + pitchWander);
 
-        // Sympathetic plate doublet slow acoustic beating (~0.22-0.52 Hz, tightening near STELLA LOCK)
+        // Sympathetic plate doublet slow acoustic beating (~0.21-0.55 Hz, tightening near STELLA LOCK)
         const beatHz = (0.14 + 0.24 * (1 - lock)) * (1 + 0.28 * w2 + 0.16 * w4);
-        dst.subHz = f * (1 - 0.5 * pitchWander) + beatHz;
+        dst.subHz = dst.fundHz + beatHz;
 
         // Warm 5th overtone & gentle lowpass timbral breathing
         const detuneHz = (0.22 + 0.48 * (1 - lock)) * (0.75 + 0.25 * w4);
@@ -1479,6 +1479,7 @@
       let dragY = 0;
       let lastTime = 0;
       let rafId = 0;
+      let loopActive = false;
 
       function bakeSandLuts() {
         const shadeGain = [0.46, 0.64, 0.80, 0.96, 1.10, 1.24, 1.38, 1.56];
@@ -1627,6 +1628,7 @@
         ensureSandBuffer(lay.stageW, height);
         bakeBackground();
         draw();
+        requestTick();
       }
 
       // ---------- 3D Camera & Projection (Zero-Alloc) ----------
@@ -2672,10 +2674,33 @@
       }
 
       // ---------- Animation Loop ----------
+      let lastDrawTime = 0;
+
+      function requestTick() {
+        if (!loopActive && !document.hidden) {
+          loopActive = true;
+          lastTime = 0;
+          lastDrawTime = 0;
+          rafId = requestAnimationFrame(tick);
+        }
+      }
+
       function tick(now) {
+        loopActive = false;
+        if (document.hidden) {
+          updateToneEngine();
+          return;
+        }
+        const isUnfocused = typeof document.hasFocus === "function" && !document.hasFocus();
+        if (isUnfocused && lastDrawTime && (now - lastDrawTime) < 38) {
+          loopActive = true;
+          rafId = requestAnimationFrame(tick);
+          return;
+        }
         if (!lastTime) lastTime = now;
-        const rawDt = Math.min((now - lastTime) / 1000, 0.05);
+        const rawDt = Math.min((now - lastTime) / 1000, 0.065);
         lastTime = now;
+        lastDrawTime = now;
 
         const scaledDt = stepSimulation(sim, rawDt);
         if (scaledDt > 0) {
@@ -2696,9 +2721,21 @@
           if (Math.abs(sim.lockRate) < 0.05) sim.lockRate = 0;
         }
 
+        const camMoving =
+          dragging ||
+          Math.abs(sim.yaw - sim.yawTarget) > 1e-4 ||
+          Math.abs(sim.pitch - sim.pitchTarget) > 1e-4 ||
+          Math.abs(sim.camDist - sim.camDistTarget) > 1e-4;
+
         updateToneEngine();
         draw();
-        rafId = requestAnimationFrame(tick);
+
+        const needsLoop =
+          (sim.playing && (sim.driveSmooth > 0 || sim.driveTarget > 0)) ||
+          camMoving ||
+          sim.nr05Flash > 0.001 ||
+          Math.abs(sim.lockRate) > 0.05;
+        if (needsLoop) requestTick();
       }
 
       // ---------- Controls ----------
@@ -2723,6 +2760,7 @@
         syncButtons();
         updateToneEngine();
         draw();
+        requestTick();
       });
 
       btnHarmonic.addEventListener("click", () => {
@@ -2736,6 +2774,7 @@
           refreshGrainFieldCache(grains, fieldGrid);
         }
         draw();
+        requestTick();
       });
 
       btnView.addEventListener("click", () => {
@@ -2745,18 +2784,21 @@
         sim.camDistTarget = p.camDist;
         syncButtons();
         draw();
+        requestTick();
       });
 
       btnOverlay.addEventListener("click", () => {
         sim.chordOverlay = !sim.chordOverlay;
         syncButtons();
         draw();
+        requestTick();
       });
 
       btnDetent.addEventListener("click", () => {
         sim.detent = !sim.detent;
         syncButtons();
         draw();
+        requestTick();
       });
 
       btnScatter.addEventListener("click", () => {
@@ -2768,6 +2810,7 @@
         sim.prevLockRaw = m.nodalLockPct;
         sim.lockRate = 0;
         draw();
+        requestTick();
       });
 
       btnTone.addEventListener("click", () => {
@@ -2789,6 +2832,7 @@
         if (val === 0) sim.driveSmooth = 0;
         driveReadout.textContent = `${val.toFixed(2)}×`;
         updateToneEngine();
+        requestTick();
       });
 
       canvas.addEventListener("pointerdown", (e) => {
@@ -2796,6 +2840,7 @@
         dragX = e.clientX;
         dragY = e.clientY;
         if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId);
+        requestTick();
       });
 
       canvas.addEventListener("pointermove", (e) => {
@@ -2806,6 +2851,7 @@
         dragY = e.clientY;
         sim.yawTarget += dx * 0.008;
         sim.pitchTarget = Math.max(-1.22, Math.min(1.48, sim.pitchTarget + dy * 0.007));
+        requestTick();
       });
 
       const endDrag = () => { dragging = false; };
@@ -2816,6 +2862,7 @@
         if (!e.shiftKey && !e.ctrlKey && !e.metaKey) return;
         e.preventDefault();
         sim.camDistTarget = Math.max(2.15, Math.min(4.15, sim.camDistTarget + e.deltaY * 0.002));
+        requestTick();
       }, { passive: false });
 
       canvas.addEventListener("dblclick", () => {
@@ -2823,6 +2870,7 @@
         sim.yawTarget = 0.42;
         sim.pitchTarget = p.pitch;
         sim.camDistTarget = p.camDist;
+        requestTick();
       });
 
       function onThemeChange() {
@@ -2830,6 +2878,7 @@
         bakeSandLuts();
         bakeBackground();
         draw();
+        requestTick();
       }
       window.addEventListener("themechange", onThemeChange);
       if (typeof MutationObserver !== "undefined") {
@@ -2847,7 +2896,10 @@
         }
       });
       if (typeof document !== "undefined" && document.addEventListener) {
-        document.addEventListener("visibilitychange", updateToneEngine);
+        document.addEventListener("visibilitychange", () => {
+          updateToneEngine();
+          if (!document.hidden) requestTick();
+        });
       }
 
       // ---------- Deterministic primeFrame Mount ----------
@@ -2855,7 +2907,7 @@
       settleGrainsDeterministic(42, 0.028);
       syncButtons();
       resize();
-      rafId = requestAnimationFrame(tick);
+      requestTick();
       void rafId;
     })();
   

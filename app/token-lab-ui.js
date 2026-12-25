@@ -118,16 +118,26 @@
   // ---------------------------------------------------------------------------
   // Deck Isolation & Live HUD Pause Hook
   // ---------------------------------------------------------------------------
-  function isToyModalOpen() {
-    const dlg = $("toyBayModal");
-    return Boolean(dlg && dlg.open);
+  function isAnyBlockingModalOpen() {
+    for (const id of ["toyBayModal", "trajectoryModal", "creditsDisclosureModal"]) {
+      const dlg = $(id);
+      if (dlg && dlg.open) return true;
+    }
+    return false;
   }
 
   function syncHudPause() {
-    const paused = state.deck === "lab" || isToyModalOpen();
+    const modalOpen = isAnyBlockingModalOpen();
+    const paused = state.deck === "lab" || modalOpen;
+    document.body.classList.toggle("has-modal-open", modalOpen);
     window.__KESTREL_HUD_PAUSED = paused;
-    if (!paused && typeof window.__kestrelHudResize === "function") {
-      requestAnimationFrame(() => window.__kestrelHudResize());
+    if (!paused) {
+      if (typeof window.__kestrelHudWake === "function") {
+        window.__kestrelHudWake();
+      }
+      if (typeof window.__kestrelHudResize === "function") {
+        requestAnimationFrame(() => window.__kestrelHudResize());
+      }
     }
   }
 
@@ -721,6 +731,7 @@
     $("trajBody").innerHTML = `<div class="tl-empty">LOADING TRAJECTORY...</div>`;
     if (typeof dlg.showModal === "function") dlg.showModal();
     else dlg.setAttribute("open", "open");
+    syncHudPause();
 
     try {
       const data = await fetchJson(`/api/usage?conversation=${encodeURIComponent(convId)}`, 8000);
@@ -912,6 +923,7 @@
     if (!dlg || dlg.open) return;
     if (typeof dlg.showModal === "function") dlg.showModal();
     else dlg.setAttribute("open", "open");
+    syncHudPause();
   }
 
   function closeDialog(dlg) {
@@ -919,6 +931,7 @@
     if (typeof dlg.close === "function" && dlg.open) dlg.close();
     else dlg.removeAttribute("open");
     if (dlg.id === "toyBayModal") teardownToyBayFrame();
+    else syncHudPause();
   }
 
   // ---------------------------------------------------------------------------
@@ -1019,6 +1032,9 @@
       if (id === "toyBayModal") {
         dlg.addEventListener("close", teardownToyBayFrame);
         dlg.addEventListener("cancel", teardownToyBayFrame);
+      } else {
+        dlg.addEventListener("close", syncHudPause);
+        dlg.addEventListener("cancel", syncHudPause);
       }
     });
 
