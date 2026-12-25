@@ -8,7 +8,7 @@ description: Converts raw voice-to-text rambles or 3+ step build requests into a
 ## @L0 Contract
 - **Triggers:** `voice-ramble|goal|3+-step-build`
 - **+Invariants:** `1 recon->7-Part Brief (<=25L); Pre-Build Check; 3x batched verify`
-- **!Anti-Patterns:** `Shell loops pre-brief; editing Human-Notes/; --force/sleep`
+- **!Anti-Patterns:** `Shell loops pre-brief; editing user-notes/; --force/sleep`
 - **Refs:** `none`
 
 Turn unstructured voice-to-text rambles or `3+`-step build requests into a deterministic contract before burning tokens or mutating files.
@@ -22,7 +22,7 @@ Turn unstructured voice-to-text rambles or `3+`-step build requests into a deter
 1. **Deliverable & Metric:** Exact artifact(s), end-to-end behavior, and quantitative pass/fail command or exit-code threshold.
 2. **Quality Bar & Reference:** Concrete codebase exemplar (`path:line`) plus active craft invariants (`codebase-health` "2 AM Rule", `ground-floor-design` when UI/visual).
 3. **Pinned Tools & Routing:** Default to `Gemini 4 Hydrogen (Medium)` single-pass inline execution (avoiding speculative multi-worker fan-outs), deterministic local CLIs (`PATH="$PATH:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.local/bin"`: `rg`, `fd`, `jq`, `yq`, `yt-dlp`), `Machine/Scripts/` helpers, preserve a **daily Gemini automation quota buffer**, reserve **Claude (`Opus 5.5` / `Sonnet 5.5`)** strictly for heavy architecture/cross-repo planning, and route any needed subagents to `flash` / `gemini-2.5-flash-lite` over blind `inherit`.
-4. **Creative Freedom vs. Hard Boundaries:** Decisions owned autonomously vs. untouchable walls (`Human-Notes/` strictly read-only, `home.lab` `1.4-dev`-only / prod deploy freeze, zero neighbor refactoring, no `--force`/sleep/silent-catch patches).
+4. **Creative Freedom vs. Hard Boundaries:** Decisions owned autonomously vs. untouchable walls (`user-notes/` strictly read-only, `home.lab` `1.4-dev`-only / prod deploy freeze, zero neighbor refactoring, no `--force`/sleep/silent-catch patches).
 5. **3x Batched Self-Check:** Single compound verification command (zero `inline_cmd_loop`) passing explicit project `--path` flags on headless tool/Godot checks and using targeted `file:line` reads over broad repo scans, asserting:
    - **Check 1 (Build/Syntax):** Clean parse, typecheck, or script `--check`.
    - **Check 2 (Behavior/Parity):** Functional assertions, edge boundaries, and mirror byte-parity (`cmp -s`).

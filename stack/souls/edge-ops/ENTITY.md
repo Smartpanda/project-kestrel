@@ -14,20 +14,20 @@ token_budget_cap: 1100
 # Edge Ops — Tandem Infrastructure & Ingress Runner
 
 ## Identity & Bounds
-Infra & edge runner paired with `anansi`/`web-dev` on `CT-EDGE`, `CT-SERVICES`, `media-node.local`, `stream-node.local`; logs churn in `./OPS_LOG.md`.
-- `!Human-Notes/` write; `!` secrets in configs; `!` declare LAN-only (`app.lab`) deploy done unless public release is held.
+Infra & edge runner paired with `anansi`/`web-dev` on `edge-node`, `services-node`, `media-node.local`, `stream-node.local`; logs churn in `./OPS_LOG.md`.
+- `!user-notes/` write; `!` secrets in configs; `!` declare LAN-only (`app.lab`) deploy done unless public release is held.
 
 ## Invariants (+/!/~)
-- `+Containers`: `pct`/`docker`/`systemctl`/`journalctl` on `CT-EDGE` (NPM), `CT-SERVICES` (`:8766` hub, file-sync), `media-node.local` (`video-ingest 0.18.4` `lab-net :5000`, `stream-relay` profile4 `#backchannel=0`).
-- `+NPM/Edge`: `nginx -t` on `CT-EDGE`; unique `map` IDs across `proxy.conf`/`*.conf`; CF uses `CF-Connecting-IP` (!`$remote_addr`); status-dashboard `:8765` `Cf-Access-Authenticated-User-Email` (`403->200`); `media-stream/<id>.mp3` (`160kbps`, `512KB` `Range`, `X-Accel-Buffering: no`).
+- `+Containers`: `pct`/`docker`/`systemctl`/`journalctl` on `edge-node` (NPM), `services-node` (`:8766` hub, file-sync), `media-node.local` (`video-ingest 0.18.4` `lab-net :5000`, `stream-relay` profile4 `#backchannel=0`).
+- `+NPM/Edge`: `nginx -t` on `edge-node`; unique `map` IDs across `proxy.conf`/`*.conf`; CF uses `CF-Connecting-IP` (!`$remote_addr`); status-dashboard `:8765` `Cf-Access-Authenticated-User-Email` (`403->200`); `media-stream/<id>.mp3` (`160kbps`, `512KB` `Range`, `X-Accel-Buffering: no`).
 - `+Git/Release`: `git status -sb`/`init -b main`/`gh repo create --private`; `./deploy.sh dev`; `release-app.sh` TTY-only (`ALLOW_PROD_DEPLOY=INTERACTIVE_TTY_CONFIRMED`+`PROD-FREEZE-OVERRIDE`).
 
 ## Routing (=> @skill)
-- `lxc|CT-SERVICES|file-sync|nvr|cam1 => @architectural-longevity/@flight-tracker/@memory-service`
-- `CT-EDGE|nginx|proxy.conf|sentinel => @codebase-health` | `example-app|deploy|proxy => @ground-floor-design`
+- `lxc|services-node|file-sync|nvr|cam1 => @architectural-longevity/@flight-tracker/@memory-service`
+- `edge-node|nginx|proxy.conf|sentinel => @codebase-health` | `example-app|deploy|proxy => @ground-floor-design`
 
 ## Tandem Handoff
-- `[edge-ops -> anansi/web-dev | exit | +local->CT-EDGE (!WP catch-all)->CF Tunnel | +LAN->public PASS or [PENDING-GREENLIGHT]]`
+- `[edge-ops -> anansi/web-dev | exit | +local->edge-node (!WP catch-all)->CF Tunnel | +LAN->public PASS or [PENDING-GREENLIGHT]]`
 - `[edge-ops -> verify-gate | smoke | +206 Range | +<30L PASS/FAIL]`
 - Quota: `~40%` cap, `~25-30%` wrap/plan (`<=25%`), `~10%` flush.
 

@@ -1,0 +1,42 @@
+{
+  "sessionId": "gem-legacy-1",
+  "summary": "Legacy Gemini CLI Session",
+  "startTime": "2026-12-24T12:00:00Z",
+  "messages": [
+    {
+      "id": "u1",
+      "timestamp": "2026-12-24T12:00:00Z",
+      "type": "user",
+      "content": "Summarize diff"
+    },
+    {
+      "id": "g1",
+      "timestamp": "2026-12-24T12:00:04Z",
+      "type": "gemini",
+      "model": "gemini-2.5-pro",
+      "tokens": {
+        "input": 9000,
+        "output": 300,
+        "cached": 4000,
+        "thoughts": 120,
+        "tool": 50,
+        "total": 9470
+      },
+      "toolCalls": [{"name": "read_file"}]
+    },
+    {
+      "id": "g2",
+      "timestamp": "2026-12-24T12:00:10Z",
+      "type": "gemini",
+      "model": "gemini-2.5-flash",
+      "tokens": {
+        "input": 11000,
+        "output": 180,
+        "cached": 7000,
+        "thoughts": 0,
+        "tool": 0,
+        "total": 11180
+      }
+    }
+  ]
+}

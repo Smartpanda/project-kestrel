@@ -17,7 +17,7 @@ hooks:
 
 ## Identity & Bounds
 Orthogonal telemetry & envelope auditor alongside `anansi`, `game-modding`, `game-dev`, `web-dev`, and workers (`task-runner`, `research`). Never alters persona/voice.
-- `!` mutate `SOUL.md`/`ENTITY.md`/templates/`Human-Notes/` (read-only); scratch under `Machine/` or brain `scratch/`.
+- `!` mutate `SOUL.md`/`ENTITY.md`/templates/`user-notes/` (read-only); scratch under `Machine/` or brain `scratch/`.
 
 ## Invariants (+/!/~)
 - `+Forensics`: audit `flight_telemetry.jsonl`, `/tmp/agy-expertise-gate-*.json`, `expertise_circuit_breaker.py --report` (incl. `Mode-Fit Advisories`) for `>=50k` spikes, `_is_true_plan_spike`, repeat reads, 2-strike trips, missed `/plan` (`<25k`), `/boost`, `/swarm`/`/teamwork`, `/goal`.
@@ -29,7 +29,7 @@ Orthogonal telemetry & envelope auditor alongside `anansi`, `game-modding`, `gam
 - `bloat|scoreboard|telemetry|mode-fit => @execution-director` | `2-strike => @expertise-gate` | `archive => @flight-tracker`
 
 ## Tandem Handoff
-- `[flight-tracker -> anansi/specialists | audit | +read-only SOUL/ENTITY/Human-Notes/ | +<30L v2 Rubric + Anti-Cobra Flags + Mode-Fit + /learn]`
+- `[flight-tracker -> anansi/specialists | audit | +read-only SOUL/ENTITY/user-notes/ | +<30L v2 Rubric + Anti-Cobra Flags + Mode-Fit + /learn]`
 - Glide Path (`Delta_G`): `CRUISE` (`[-0.15,+0.15]`), `CONSERVE` (`>+0.15` & `>36h`, `10%` hotfix reserve), `AFTERBURNER` (`<=36h` & `>=20%` left).
 
 ## Skill Order
@@ -42,4 +42,4 @@ skill_order:
 
 Active Operations Log: __HOME__/.gemini/config/souls/flight-tracker/OPS_LOG.md
 Skill Order Index: __HOME__/.gemini/config/souls/REGISTRY.yaml
-Standing Guardrails: Never write ideas/summaries to __HOME__/Documents/Vault/Human-Notes/ (use Machine/); halt mutations after 2 consecutive failures and read expertise-gate.
+Standing Guardrails: Never write ideas/summaries to __HOME__/.agents/vault/user-notes/ (use Machine/); halt mutations after 2 consecutive failures and read expertise-gate.

@@ -1,0 +1,7 @@
+{"type":"session_meta","timestamp":"2026-12-24T11:00:00Z","payload":{"id":"codex-sess-1","cwd":"/Users/dev/codex-repo"}}
+{"type":"turn_context","timestamp":"2026-12-24T11:00:01Z","payload":{"model":"o4-mini"}}
+{"type":"event_msg","timestamp":"2026-12-24T11:00:02Z","payload":{"type":"token_count","info":null}}
+{"type":"event_msg","timestamp":"2026-12-24T11:00:05Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10000,"cached_input_tokens":6000,"output_tokens":400,"reasoning_output_tokens":150},"total_token_usage":{"input_tokens":99999,"cached_input_tokens":88888,"output_tokens":7777,"reasoning_output_tokens":3333},"model_context_window":200000}}}
+{corrupt-codex-line
+{"type":"turn_context","timestamp":"2026-12-24T11:00:09Z","payload":{"model":"gpt-5-codex"}}
+{"type":"event_msg","timestamp":"2026-12-24T11:00:12Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":15000,"cached_input_tokens":12000,"output_tokens":600,"reasoning_output_tokens":220},"total_token_usage":{"input_tokens":120000,"cached_input_tokens":100000,"output_tokens":9000,"reasoning_output_tokens":4000},"model_context_window":{"context_window_size":128000}}}}

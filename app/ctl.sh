@@ -232,6 +232,14 @@ cmd_open() {
     target_url="${BASE_URL}/?compact=1"
   fi
 
+  if [[ "$(uname -s)" != "Darwin" ]]; then
+    local launch_args=(launch --no-start --url "$target_url")
+    if [[ "$force_browser" -eq 1 ]]; then
+      launch_args+=(--no-app)
+    fi
+    exec "$PYTHON_BIN" "${PROJECT_DIR}/kestrel.py" "${launch_args[@]}"
+  fi
+
   local aerospace_bin=""
   if [[ -n "$AEROSPACE_WS" && "$AEROSPACE_WS" != "0" && "$AEROSPACE_WS" != "none" ]]; then
     if command -v aerospace >/dev/null 2>&1; then

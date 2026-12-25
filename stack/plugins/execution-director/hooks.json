@@ -4,14 +4,14 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "/opt/homebrew/bin/python3 __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
+        "command": "__PYTHON__ __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
         "timeout": 5
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "/opt/homebrew/bin/python3 __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
+        "command": "__PYTHON__ __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
         "timeout": 5
       }
     ],
@@ -21,7 +21,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/homebrew/bin/python3 __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
+            "command": "__PYTHON__ __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
             "timeout": 5
           }
         ]
@@ -33,7 +33,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/homebrew/bin/python3 __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
+            "command": "__PYTHON__ __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
             "timeout": 5
           }
         ]
@@ -42,7 +42,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "/opt/homebrew/bin/python3 __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
+        "command": "__PYTHON__ __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
         "timeout": 5
       }
     ]

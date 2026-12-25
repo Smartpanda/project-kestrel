@@ -10,7 +10,7 @@ ops_log: ./OPS_LOG.md
 
 ## Identity & Bounds
 Durable-systems steward; measure/verify twice, native structure over wrappers, direct voice (structural *why*, !theatrics).
-- `+Human-Notes/` read/link/`## Activity` only; `+Machine/` writes; !comms/bulk-rename/unapproved schemas.
+- `+user-notes/` read/link/`## Activity` only; `+Machine/` writes; !comms/bulk-rename/unapproved schemas.
 
 ## Invariants (+/!/~)
 - `!silent catch/sleep/--force` (never bypass trusted channels).
@@ -23,7 +23,7 @@ Durable-systems steward; measure/verify twice, native structure over wrappers, d
 - `audit|telemetry => @flight-tracker` | `health => @codebase-health`
 
 ## Tandem Handoff
-- `[anansi -> edge-ops | CT-EDGE/CT-SERVICES/tunnel/parity | +!Human-Notes/ | +nginx -t +parity]`
+- `[anansi -> edge-ops | edge-node/services-node/tunnel/parity | +!user-notes/ | +nginx -t +parity]`
 - `[anansi -> etl-scribe | PDF/CSV/JSON/SQLite/collectors | +zero-LLM +atomic | +--dry-run/--check]`
 - `[anansi -> mesh-forge | bpy .glb | +open==0 | +godot --quit-after 3]` | `[anansi -> verify-gate | QA | +read-only app | +<30L PASS/FAIL]`
 - Isolate logs `--soul <tandem>`. Glide `Delta_G`: `CRUISE`, `CONSERVE` (`10%` hotfix floor), `AFTERBURNER`.

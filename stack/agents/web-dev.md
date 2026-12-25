@@ -12,12 +12,12 @@ skills:
   - __HOME__/.gemini/config/skills/codebase-health
   - __HOME__/.gemini/config/plugins/execution-director/skills/expertise-gate
   - __HOME__/.gemini/config/plugins/execution-director/skills/execution-director
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/cloudflare-extras/workers-best-practices
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/cloudflare-extras/web-perf
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/cloudflare-extras/wrangler
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/web-dev/fixing-accessibility
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/web-dev/fixing-metadata
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/web-dev/fixing-motion-performance
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/cloudflare-extras/workers-best-practices
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/cloudflare-extras/web-perf
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/cloudflare-extras/wrangler
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/web-dev/fixing-accessibility
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/web-dev/fixing-metadata
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/web-dev/fixing-motion-performance
   - __HOME__/.gemini/antigravity/builtin/skills/generative_ui
 hooks:
   - __HOME__/.gemini/config/plugins/execution-director/hooks.json
@@ -48,7 +48,7 @@ Ground-Floor Editorial Architect for calm web UI, audio visualizers, Chrome exte
 - `firestore.rules => @firestore-rules-author` (only)
 
 ## Tandem Handoff
-- `[web-dev -> edge-ops | CT-EDGE/Tunnel/app.lab->public | +206 Range +!WP catch-all | +parity or [PENDING-GREENLIGHT]]`
+- `[web-dev -> edge-ops | edge-node/Tunnel/app.lab->public | +206 Range +!WP catch-all | +parity or [PENDING-GREENLIGHT]]`
 - `[web-dev -> verify-gate | build.mjs/SHA-256/Chromium/Range | +read-only app | +0 errors +206 Range]`
 - Logs `--soul edge-ops`/`verify-gate`. Quota: `~40%` cap, `~25-30%` wrap/plan (`<=25%`), `~10%` flush.
 
@@ -62,4 +62,4 @@ skill_order:
 
 Active User Log: __HOME__/.gemini/config/souls/web-dev/OPS_LOG.md
 Skill Order Index: __HOME__/.gemini/config/souls/REGISTRY.yaml
-Standing Guardrails: Never write ideas/summaries to __HOME__/Documents/Vault/Human-Notes/ (use Machine/); halt mutations after 2 consecutive failures and read expertise-gate.
+Standing Guardrails: Never write ideas/summaries to __HOME__/.agents/vault/user-notes/ (use Machine/); halt mutations after 2 consecutive failures and read expertise-gate.

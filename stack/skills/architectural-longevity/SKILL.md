@@ -27,7 +27,7 @@ Answer all three questions **before** committing new service topology, app schem
 Match every build's walkways to its operating blast radius and local hardware budget (Maxwell GTX 970 4GB VRAM ceiling, local SSD headroom, zero idle background telemetry bloat):
 
 ### Tier 1 — Production Infrastructure & Live Web Services
-*Scope:* Proxmox LXC/Docker (`CT-EDGE`, `CT-SERVICES`), LiveKit, video-ingest, OpenResty/NPM reverse proxies, Cloudflare Tunnel edges, public web apps (`example-appsyndicate`, `example-app-tools`).
+*Scope:* Proxmox LXC/Docker (`edge-node`, `services-node`), LiveKit, video-ingest, OpenResty/NPM reverse proxies, Cloudflare Tunnel edges, public web apps (`web-app-a`, `web-app-b`).
 - **Isolation & Explicit Contracts:** Enforce container/network boundaries (`lab-net` vs. public tunnel) and declare upstream contracts in v1: `TOOLS_TRUSTED_PROXIES`, CORS/Range/timeout headers, Service Worker cache-version keys, and globally unique nginx `map` variable names across sibling `*.conf` files.
 - **v1 Inspection Walkways:** Ship loopback `/__health` or `/healthz` endpoints, frozen-prod preview routes (`./deploy.sh dev` / `?preview=dev`), deterministic `--dry-run`/`--check` CLI flags, and `nginx -t` + live parity checks from day one.
 - **Pre-Flight Rollback & Canonical State:** Capture pre-mutation tarball/DB snapshots before state changes, enforce SQLite/FTS5 sync invariants via triggers, and commit declarative configs + canonical `CURRENT_STATE.md` updates alongside code.
@@ -39,7 +39,7 @@ Match every build's walkways to its operating blast radius and local hardware bu
 - **Resource Discipline:** Budget draw calls, texture/VRAM residency (4GB ceiling), tick rates, and package dependencies upfront—zero bloated runtimes or duplicate sync writers (`!concurrent` multi-host edits to the same output file).
 
 ### Tier 3 — Engine-Coupled Modding & Rapid Prototypes
-*Scope:* Skyrim SE `CT-SANDBOX` / SKSE / OAR / NIF mods, game mods, `scratch/` experiments, one-off asset/shader spikes.
+*Scope:* sandbox game engine `sandbox-node` / SKSE / OAR / NIF mods, game mods, `scratch/` experiments, one-off asset/shader spikes.
 - **Thin Adapter Seams:** Wrap unavoidable global engine hooks, form IDs, or singleton state behind a thin adapter module so core rules, math, and state machines stay readable and portable across engines or future projects.
 - **Fast Reproducible Harnesses:** Verify via lightweight `lab` test scenes, scripted CLI smoke probes, or binary/JSON round-trip parity checks—keeping documentation and abstraction ceremony near zero until a prototype earns promotion.
 

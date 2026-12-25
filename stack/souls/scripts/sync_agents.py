@@ -87,7 +87,7 @@ def _load_host_stack_env() -> dict[str, object]:
 
 
 def _detect_vault_and_souls() -> tuple[Path, Path]:
-    env_vault = os.environ.get("AGY_VAULT_ROOT", "").strip()
+    env_vault = (os.environ.get("KESTREL_VAULT_DIR", "").strip() or os.environ.get("AGY_VAULT_ROOT", "").strip())
     env_souls = os.environ.get("AGY_SOULS_DIR", "").strip()
     if env_vault:
         vault_root = Path(os.path.abspath(os.path.expanduser(env_vault)))
@@ -98,7 +98,7 @@ def _detect_vault_and_souls() -> tuple[Path, Path]:
         )
         if not souls_dir.is_dir():
             raise FileNotFoundError(
-                f"AGY_VAULT_ROOT={env_vault!r} is set, but souls directory does not exist: {souls_dir}"
+                f"KESTREL_VAULT_DIR/AGY_VAULT_ROOT={env_vault!r} is set, but souls directory does not exist: {souls_dir}"
             )
         return vault_root, souls_dir
 
@@ -125,9 +125,9 @@ def _detect_vault_and_souls() -> tuple[Path, Path]:
         if script_souls.parent.name == "Machine":
             vault_root = script_souls.parents[1]
         else:
-            vault_root = Path(os.path.abspath(os.path.expanduser("~/Documents/Vault")))
+            vault_root = Path(os.path.abspath(os.path.expanduser("~/.agents/vault")))
         return vault_root, script_souls
-    vault_root = Path(os.path.abspath(os.path.expanduser("~/Documents/Vault")))
+    vault_root = Path(os.path.abspath(os.path.expanduser("~/.agents/vault")))
     return vault_root, vault_root / "Machine/Souls"
 
 
@@ -310,7 +310,7 @@ AGENT_SPECS: tuple[AgentSpec, ...] = (
     ),
     AgentSpec(
         name="game-modding",
-        description="Cleanroom engine, binary, NIF/ESP/OAR, and CT-SANDBOX modding specialist SOUL with isolated modding skills.",
+        description="Cleanroom engine, binary, NIF/ESP/OAR, and sandbox-node modding specialist SOUL with isolated modding skills.",
         main_agent=True,
         subagent=True,
         inherit_customizations=False,
@@ -330,19 +330,19 @@ AGENT_SPECS: tuple[AgentSpec, ...] = (
                         "~/.gemini/config/plugins/execution-director/skills/expertise-gate",
             "~/.gemini/config/plugins/execution-director/skills/execution-director",
             "~/.gemini/config/skills/codebase-health",
-                        "~/.gemini/config/skills-disabled/game-modding/asset-pipeline",
-            "~/.gemini/config/skills-disabled/game-modding/fal-assets",
-            "~/.gemini/config/skills-disabled/game-modding/game-automation",
-            "~/.gemini/config/skills-disabled/game-modding/game-recon",
-            "~/.gemini/config/skills-disabled/game-modding/game-research-websearch",
-            "~/.gemini/config/skills-disabled/game-modding/mashup-mods",
-            "~/.gemini/config/skills-disabled/game-modding/mod-any-game",
-            "~/.gemini/config/skills-disabled/game-modding/port-a-mod",
-            "~/.gemini/config/skills-disabled/game-modding/publish-mod",
-            "~/.gemini/config/skills-disabled/game-modding/reverse-engineer-anything",
-            "~/.gemini/config/skills-disabled/game-modding/reverse-engineering",
-            "~/.gemini/config/skills-disabled/game-modding/share-field-notes",
-            "~/.gemini/config/skills-disabled/game-modding/showcase-video",
+                        "~/.gemini/config/optional-packs/game-modding/asset-pipeline",
+            "~/.gemini/config/optional-packs/game-modding/fal-assets",
+            "~/.gemini/config/optional-packs/game-modding/game-automation",
+            "~/.gemini/config/optional-packs/game-modding/game-recon",
+            "~/.gemini/config/optional-packs/game-modding/game-research-websearch",
+            "~/.gemini/config/optional-packs/game-modding/mashup-mods",
+            "~/.gemini/config/optional-packs/game-modding/mod-any-game",
+            "~/.gemini/config/optional-packs/game-modding/port-a-mod",
+            "~/.gemini/config/optional-packs/game-modding/publish-mod",
+            "~/.gemini/config/optional-packs/game-modding/reverse-engineer-anything",
+            "~/.gemini/config/optional-packs/game-modding/reverse-engineering",
+            "~/.gemini/config/optional-packs/game-modding/share-field-notes",
+            "~/.gemini/config/optional-packs/game-modding/showcase-video",
         ),
         hooks=EXECUTION_DIRECTOR_HOOKS,
         agents=LEAF_SUBAGENT_PATHS,
@@ -373,31 +373,31 @@ AGENT_SPECS: tuple[AgentSpec, ...] = (
                         "~/.gemini/config/skills/codebase-health",
             "~/.gemini/config/plugins/execution-director/skills/execution-director",
             "~/.gemini/config/plugins/execution-director/skills/expertise-gate",
-            "~/.gemini/config/skills-disabled/game-dev/vehicle-modeling",
-            "~/.gemini/config/skills-disabled/game-dev/object-modeling",
-            "~/.gemini/config/skills-disabled/game-dev/vegetation-modeling",
-            "~/.gemini/config/skills-disabled/game-dev/level-design",
-            "~/.gemini/config/skills-disabled/game-modding/asset-pipeline",
-            "~/.gemini/config/skills-disabled/game-modding/fal-assets",
-            "~/.gemini/config/skills-disabled/game-dev/godot-gdscript",
-            "~/.gemini/config/skills-disabled/game-dev/godot-3d-essentials",
-            "~/.gemini/config/skills-disabled/game-dev/godot-nodes-scenes",
-            "~/.gemini/config/skills-disabled/game-dev/godot-physics",
-            "~/.gemini/config/skills-disabled/game-dev/godot-shaders",
-            "~/.gemini/config/skills-disabled/game-dev/godot-audio",
-            "~/.gemini/config/skills-disabled/game-dev/godot-resources",
-            "~/.gemini/config/skills-disabled/game-dev/godot-signals-groups",
-            "~/.gemini/config/skills-disabled/game-dev/godot-animation",
-            "~/.gemini/config/skills-disabled/game-dev/godot-ui-control",
-            "~/.gemini/config/skills-disabled/game-dev/godot-export",
-            "~/.gemini/config/skills-disabled/game-dev/godot-gdscript-headless-testing",
-            "~/.gemini/config/skills-disabled/game-dev/performance-optimization",
-            "~/.gemini/config/skills-disabled/game-dev/game-feel",
-            "~/.gemini/config/skills-disabled/game-dev/camera-systems",
-            "~/.gemini/config/skills-disabled/game-dev/game-ai",
-            "~/.gemini/config/skills-disabled/game-dev/input-systems",
-            "~/.gemini/config/skills-disabled/game-dev/save-systems",
-            "~/.gemini/config/skills-disabled/game-dev/tower-defense",
+            "~/.gemini/config/optional-packs/game-dev/vehicle-modeling",
+            "~/.gemini/config/optional-packs/game-dev/object-modeling",
+            "~/.gemini/config/optional-packs/game-dev/vegetation-modeling",
+            "~/.gemini/config/optional-packs/game-dev/level-design",
+            "~/.gemini/config/optional-packs/game-modding/asset-pipeline",
+            "~/.gemini/config/optional-packs/game-modding/fal-assets",
+            "~/.gemini/config/optional-packs/game-dev/godot-gdscript",
+            "~/.gemini/config/optional-packs/game-dev/godot-3d-essentials",
+            "~/.gemini/config/optional-packs/game-dev/godot-nodes-scenes",
+            "~/.gemini/config/optional-packs/game-dev/godot-physics",
+            "~/.gemini/config/optional-packs/game-dev/godot-shaders",
+            "~/.gemini/config/optional-packs/game-dev/godot-audio",
+            "~/.gemini/config/optional-packs/game-dev/godot-resources",
+            "~/.gemini/config/optional-packs/game-dev/godot-signals-groups",
+            "~/.gemini/config/optional-packs/game-dev/godot-animation",
+            "~/.gemini/config/optional-packs/game-dev/godot-ui-control",
+            "~/.gemini/config/optional-packs/game-dev/godot-export",
+            "~/.gemini/config/optional-packs/game-dev/godot-gdscript-headless-testing",
+            "~/.gemini/config/optional-packs/game-dev/performance-optimization",
+            "~/.gemini/config/optional-packs/game-dev/game-feel",
+            "~/.gemini/config/optional-packs/game-dev/camera-systems",
+            "~/.gemini/config/optional-packs/game-dev/game-ai",
+            "~/.gemini/config/optional-packs/game-dev/input-systems",
+            "~/.gemini/config/optional-packs/game-dev/save-systems",
+            "~/.gemini/config/optional-packs/game-dev/tower-defense",
         ),
         hooks=EXECUTION_DIRECTOR_HOOKS,
         agents=LEAF_SUBAGENT_PATHS,
@@ -435,12 +435,12 @@ AGENT_SPECS: tuple[AgentSpec, ...] = (
             "~/.gemini/config/plugins/firebase/skills/firebase_firestore",
             "~/.gemini/config/plugins/firebase/skills/firebase_ai_logic_basics",
             "~/.gemini/config/plugins/gemini-api/skills/gemini-api-dev",
-            "~/.gemini/config/skills-disabled/cloudflare-extras/workers-best-practices",
-            "~/.gemini/config/skills-disabled/cloudflare-extras/web-perf",
-            "~/.gemini/config/skills-disabled/cloudflare-extras/wrangler",
-            "~/.gemini/config/skills-disabled/web-dev/fixing-accessibility",
-            "~/.gemini/config/skills-disabled/web-dev/fixing-metadata",
-            "~/.gemini/config/skills-disabled/web-dev/fixing-motion-performance",
+            "~/.gemini/config/optional-packs/cloudflare-extras/workers-best-practices",
+            "~/.gemini/config/optional-packs/cloudflare-extras/web-perf",
+            "~/.gemini/config/optional-packs/cloudflare-extras/wrangler",
+            "~/.gemini/config/optional-packs/web-dev/fixing-accessibility",
+            "~/.gemini/config/optional-packs/web-dev/fixing-metadata",
+            "~/.gemini/config/optional-packs/web-dev/fixing-motion-performance",
             _resolve_generative_ui_skill(),
         ),
         hooks=EXECUTION_DIRECTOR_HOOKS,
@@ -472,7 +472,7 @@ TANDEM_SPECS: tuple[AgentSpec, ...] = (
     ),
     AgentSpec(
         name="edge-ops",
-        description="Tandem infrastructure runner for Proxmox LXC lifecycle (CT-EDGE/CT-SERVICES), OpenResty reverse-proxy routing, Cloudflare Tunnel ingress, Git hygiene, and LAN-to-public release parity.",
+        description="Tandem infrastructure runner for Proxmox LXC lifecycle (edge-node/services-node), OpenResty reverse-proxy routing, Cloudflare Tunnel ingress, Git hygiene, and LAN-to-public release parity.",
         main_agent=False,
         subagent=True,
         inherit_customizations=False,
@@ -529,9 +529,9 @@ TANDEM_SPECS: tuple[AgentSpec, ...] = (
         skills=(
             "~/.gemini/config/plugins/execution-director/skills/execution-director",
             "~/.gemini/config/plugins/execution-director/skills/expertise-gate",
-            "~/.gemini/config/skills-disabled/game-dev/vehicle-modeling",
-            "~/.gemini/config/skills-disabled/game-dev/object-modeling",
-            "~/.gemini/config/skills-disabled/game-dev/vegetation-modeling",
+            "~/.gemini/config/optional-packs/game-dev/vehicle-modeling",
+            "~/.gemini/config/optional-packs/game-dev/object-modeling",
+            "~/.gemini/config/optional-packs/game-dev/vegetation-modeling",
             "~/.gemini/config/skills/codebase-health",
         ),
         hooks=EXECUTION_DIRECTOR_HOOKS,
@@ -557,7 +557,7 @@ TANDEM_SPECS: tuple[AgentSpec, ...] = (
             "~/.gemini/config/skills/ground-floor-design",
             "~/.gemini/config/skills/kinetic-telemetry",
             "~/.gemini/config/skills/godot-ui-audit",
-                        "~/.gemini/config/skills-disabled/game-dev/godot-gdscript-headless-testing",
+                        "~/.gemini/config/optional-packs/game-dev/godot-gdscript-headless-testing",
         ),
         hooks=EXECUTION_DIRECTOR_HOOKS,
     ),
@@ -650,7 +650,7 @@ def render_agent(
     if not spec.inherit_customizations:
         pointer_lines.append(
             "Standing Guardrails: Never write ideas/summaries to "
-            f"{_to_posix(VAULT_ROOT)}/Human-Notes/ (use Machine/); "
+            f"{_to_posix(VAULT_ROOT)}/user-notes/ (use Machine/); "
             "halt mutations after 2 consecutive failures and read expertise-gate."
         )
     pointer = "\n" + "\n".join(pointer_lines) + "\n"
@@ -701,7 +701,7 @@ def _discover_readable_skills() -> dict[str, Path]:
             skills_sub = plugin_dir / "skills"
             if skills_sub.is_dir():
                 skill_roots.append(skills_sub)
-    disabled_dir = CONFIG_DIR / "skills-disabled"
+    disabled_dir = CONFIG_DIR / "optional-packs"
     if disabled_dir.is_dir():
         for group_dir in disabled_dir.iterdir():
             if group_dir.is_dir():
@@ -966,7 +966,7 @@ def resolve_skill_alias(alias: str, readable_skills: dict[str, Path] | None = No
         return _normalize_abs_skill_path(raw)
     if "/" in raw:
         domain, slug = raw.split("/", 1)
-        disabled_dir = CONFIG_DIR / "skills-disabled" / domain / slug
+        disabled_dir = CONFIG_DIR / "optional-packs" / domain / slug
         if (disabled_dir / "SKILL.md").is_file() or disabled_dir.is_dir():
             return _normalize_abs_skill_path(str(disabled_dir))
         if readable_skills is not None and slug in readable_skills:
@@ -1126,7 +1126,7 @@ def lint_skills(
                 plugin_skill_roots.append(skills_sub)
 
     disabled_group_roots: list[Path] = []
-    disabled_dir = CONFIG_DIR / "skills-disabled"
+    disabled_dir = CONFIG_DIR / "optional-packs"
     if disabled_dir.is_dir():
         for group_dir in sorted(disabled_dir.iterdir()):
             if group_dir.is_dir():

@@ -2,8 +2,14 @@
 <html lang="en" data-theme="helios">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050508">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
 <title>PROJECT KESTREL // TELEMETRY &amp; TOKEN LAB</title>
+<script>window.KESTREL_MODELS = /*__KESTREL_MODELS__*/null;</script>
 <style>
   :root {
     --font-mono: "Share Tech Mono", "SF Mono", "JetBrains Mono", "Menlo", ui-monospace, monospace;
@@ -202,7 +208,7 @@
   }
 
   body.transparent .cockpit {
-    background: rgba(var(--bg-void-rgb), 0.78);
+    background: rgba(var(--bg-void-rgb, 5, 5, 8), 0.18);
     border: 1px solid rgba(var(--accent-rgb), 0.45);
   }
 
@@ -254,13 +260,18 @@
     grid-template-rows: auto auto 1fr auto auto;
     width: 100vw;
     height: 100vh;
+    padding:
+      env(safe-area-inset-top, 0px)
+      env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px)
+      env(safe-area-inset-left, 0px);
     background:
       radial-gradient(circle at 32% 52%, rgba(var(--accent-rgb), 0.075), transparent 56%),
       var(--bg-void);
     transition: background 180ms var(--ease-fui);
   }
 
-  body[data-quiet="1"] .cockpit {
+  body[data-quiet="1"]:not(.transparent) .cockpit {
     background:
       radial-gradient(circle at 32% 52%, rgba(var(--accent-rgb), 0.03), transparent 54%),
       var(--bg-void);
@@ -521,6 +532,10 @@
     display: inline-flex;
     align-items: stretch;
     flex-shrink: 0;
+  }
+
+  .sfx-ctrl-group > .fui-btn + .fui-btn {
+    border-left: none;
   }
 
   .fui-vol-wrap {
@@ -1353,8 +1368,18 @@
   .agent-lane[data-tier="HELIUM"]::before { background: #00b4cc; }
   .agent-lane[data-tier="HYDROGEN"] { border-color: rgba(255, 204, 0, 0.72); }
   .agent-lane[data-tier="HYDROGEN"]::before { background: #ffcc00; }
+  .agent-lane[data-tier="ARGON"] { border-color: rgba(56, 189, 248, 0.72); }
+  .agent-lane[data-tier="ARGON"]::before { background: #38bdf8; }
+  .agent-lane[data-tier="CLAUDE"] { border-color: rgba(251, 146, 60, 0.72); }
+  .agent-lane[data-tier="CLAUDE"]::before { background: #fb923c; }
   .agent-lane[data-tier="FLASH"] { border-color: rgba(94, 227, 155, 0.72); }
   .agent-lane[data-tier="FLASH"]::before { background: #5ee39b; }
+  .agent-lane[data-tier="LOCAL"] { border-color: rgba(163, 230, 53, 0.72); }
+  .agent-lane[data-tier="LOCAL"]::before { background: #a3e635; }
+  .agent-lane[data-tier="OPENAI"] { border-color: rgba(45, 212, 191, 0.72); }
+  .agent-lane[data-tier="OPENAI"]::before { background: #2dd4bf; }
+  .agent-lane[data-tier="GEMINI"] { border-color: rgba(76, 201, 240, 0.72); }
+  .agent-lane[data-tier="GEMINI"]::before { background: #4cc9f0; }
   .agent-lane[data-tier="OTHER"] { border-color: rgba(164, 174, 190, 0.55); }
   .agent-lane[data-tier="OTHER"]::before { background: #a4aebe; }
 
@@ -1425,6 +1450,30 @@
     border: none;
     transform: translateY(-50%);
   }
+  body[data-theme="mono"] .agent-lane[data-tier="ARGON"] {
+    border: 1px solid rgba(206, 206, 206, 0.74);
+    color: #dcdcdc;
+  }
+  body[data-theme="mono"] .agent-lane[data-tier="ARGON"]::before {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: transparent;
+    border: 1.5px solid #d4d4d4;
+    transform: translateY(-50%);
+  }
+  body[data-theme="mono"] .agent-lane[data-tier="CLAUDE"] {
+    border: 1px dashed rgba(218, 218, 218, 0.76);
+    border-left-width: 2px;
+    color: #e2e2e2;
+  }
+  body[data-theme="mono"] .agent-lane[data-tier="CLAUDE"]::before {
+    width: 4px;
+    height: 7px;
+    background: #dcdcdc;
+    border: none;
+    transform: translateY(-50%);
+  }
   body[data-theme="mono"] .agent-lane[data-tier="FLASH"] {
     border: 1px dotted rgba(178, 178, 178, 0.74);
     color: #d4d4d4;
@@ -1433,6 +1482,41 @@
     width: 2px;
     height: 8px;
     background: #d4d4d4;
+    border: none;
+    transform: translateY(-50%);
+  }
+  body[data-theme="mono"] .agent-lane[data-tier="LOCAL"] {
+    border: 1px solid rgba(192, 192, 192, 0.70);
+    border-style: solid dashed;
+    color: #cfcfcf;
+  }
+  body[data-theme="mono"] .agent-lane[data-tier="LOCAL"]::before {
+    width: 5px;
+    height: 5px;
+    background: #c6c6c6;
+    border: none;
+    transform: translateY(-50%);
+  }
+  body[data-theme="mono"] .agent-lane[data-tier="OPENAI"] {
+    border: 1px dashed rgba(200, 200, 200, 0.72);
+    color: #d8d8d8;
+  }
+  body[data-theme="mono"] .agent-lane[data-tier="OPENAI"]::before {
+    width: 6px;
+    height: 3px;
+    background: #d0d0d0;
+    border: none;
+    transform: translateY(-50%);
+  }
+  body[data-theme="mono"] .agent-lane[data-tier="GEMINI"] {
+    border: 1px solid rgba(212, 212, 212, 0.76);
+    color: #dedede;
+  }
+  body[data-theme="mono"] .agent-lane[data-tier="GEMINI"]::before {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: #dedede;
     border: none;
     transform: translateY(-50%);
   }
@@ -2273,20 +2357,45 @@
     }
   }
 
-  /* Laptop-band density compaction (1280px–1500px) -> 0px horizontal clip */
+  /* Laptop-band density compaction (1280px–1728px) -> 0px horizontal clip */
+  @media (max-width: 1728px) {
+    .top-bar { gap: 8px; padding: 8px 12px; }
+    .brand-cluster { gap: 7px; }
+    .controls-cluster { gap: 4px; }
+    .fui-btn { padding: 3px 6px; font-size: 10px; letter-spacing: 0.06em; }
+    .chat-link-wrap { flex: 0 1 190px; }
+    .chat-link-btn { max-width: 190px; }
+    .mode-tab.deck-flip-btn { padding: 3px 7px; font-size: 10px; }
+  }
+
   @media (max-width: 1480px) {
     .top-bar { padding: 7px 10px; gap: 6px; }
     .brand-cluster { gap: 6px; }
     .brand-mark { font-size: 14px; letter-spacing: 0.11em; }
+    .brand-mark .brand-sub { display: none; }
+    .state-tag { padding: 2px 6px; font-size: 10.5px; letter-spacing: 0.08em; }
+    .mode-tab.deck-flip-btn { padding: 3px 6px; font-size: 9.5px; letter-spacing: 0.04em; }
     .controls-cluster { gap: 3px; }
-    .fui-btn { padding: 3px 5px; font-size: 9.5px; letter-spacing: 0.05em; }
-    .fui-vol-wrap { padding: 0 5px; gap: 4px; }
-    .fui-vol-slider { width: 42px; }
+    .fui-btn { padding: 3px 5px; font-size: 9.5px; letter-spacing: 0.04em; }
+    .fui-vol-wrap { padding: 0 4px; gap: 3px; }
+    .fui-vol-slider { width: 36px; }
     .fui-vol-val { font-size: 9px; min-width: 2.1ch; }
-    .chat-link-wrap { flex-basis: 155px; }
-    .chat-link-btn { max-width: 155px; font-size: 9.5px; padding: 3px 5px; }
+    .chat-link-wrap { flex-basis: 132px; }
+    .chat-link-btn { max-width: 132px; font-size: 9.5px; padding: 3px 5px; }
     .strike-badge { padding: 2px 6px; font-size: 10px; letter-spacing: 0.08em; }
     .stage-grid { padding: 10px 12px; gap: 10px; }
+  }
+
+  @media (max-width: 1366px) {
+    .top-bar { padding: 6px 8px; gap: 5px; }
+    .brand-cluster { gap: 5px; }
+    .controls-cluster { gap: 2px; }
+    .sse-status { display: none; }
+    .fui-btn { padding: 3px 4px; font-size: 9px; letter-spacing: 0.02em; }
+    .fui-vol-slider { width: 32px; }
+    .chat-link-wrap { flex-basis: 120px; }
+    .chat-link-btn { max-width: 120px; }
+    .state-tag { padding: 2px 5px; font-size: 10px; }
   }
 
   @media (max-width: 1260px) {
@@ -2434,7 +2543,9 @@
     grid-template-rows: auto auto 1fr auto;
   }
   body.compact .footer-bar,
-  body.compact .controls-cluster,
+  body.compact .controls-cluster .state-btn,
+  body.compact .controls-cluster .btn-sep,
+  body.compact .fui-vol-val,
   body.compact .ticker-panel,
   body.compact .fui-kanji,
   body.compact .fui-subcode,
@@ -2444,6 +2555,25 @@
   body.compact .strike-badge,
   body.compact .sse-status {
     display: none;
+  }
+  body.compact .controls-cluster {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+  }
+  body.compact .controls-cluster .fui-btn {
+    padding: 2px 5px;
+    font-size: 9px;
+    letter-spacing: 0.03em;
+  }
+  body.compact .fui-vol-wrap {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 3px;
+    gap: 2px;
+  }
+  body.compact .fui-vol-slider {
+    width: 36px;
   }
   body.compact .top-bar {
     padding: 6px 10px;
@@ -2546,12 +2676,14 @@
   body.compact .ctx-scale-row { font-size: 7px; height: 9px; }
   body.compact .ctx-scale-max { display: none; }
 
-  @media (max-width: 640px), (max-height: 420px) {
+  @media (max-width: 480px), (max-height: 420px) {
     .cockpit {
       grid-template-rows: auto auto 1fr auto;
     }
     .footer-bar,
-    .controls-cluster,
+    .controls-cluster .state-btn,
+    .controls-cluster .btn-sep,
+    .fui-vol-val,
     .ticker-panel,
     .fui-kanji,
     .fui-subcode,
@@ -2561,6 +2693,25 @@
     .strike-badge,
     .sse-status {
       display: none;
+    }
+    .controls-cluster {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .controls-cluster .fui-btn {
+      padding: 2px 5px;
+      font-size: 9px;
+      letter-spacing: 0.03em;
+    }
+    .fui-vol-wrap {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 3px;
+      gap: 2px;
+    }
+    .fui-vol-slider {
+      width: 34px;
     }
     .top-bar {
       padding: 6px 10px;
@@ -2637,7 +2788,7 @@
     .ctx-scale-max { display: none; }
   }
 
-  @media (max-width: 640px) and (max-height: 620px) {
+  @media (max-width: 480px) and (max-height: 620px) {
     .stage-grid,
     body.compact .stage-grid { grid-template-rows: minmax(148px, 1fr) minmax(0, auto); }
     .canvas-frame,
@@ -2723,6 +2874,75 @@
       transition: none !important;
     }
   }
+  .log-msg.is-redacted {
+    color: var(--text-dim);
+    font-style: italic;
+  }
+  .log-head-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .snippet-toggle-btn {
+    background: transparent;
+    border: 1px solid var(--line-soft);
+    color: var(--text-mid);
+    font-family: inherit;
+    font-size: 9px;
+    letter-spacing: 0.08em;
+    padding: 2px 6px;
+    cursor: pointer;
+    text-transform: uppercase;
+  }
+  .snippet-toggle-btn:hover,
+  .snippet-toggle-btn:focus-visible {
+    border-color: var(--eva-frame);
+    color: var(--text-main);
+    outline: none;
+  }
+  .pair-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 900;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(5, 5, 8, 0.92);
+    backdrop-filter: blur(4px);
+    padding: 20px;
+  }
+  .pair-overlay[hidden] { display: none; }
+  .pair-card {
+    max-width: 440px;
+    width: 100%;
+    border: 1px solid var(--eva-frame);
+    background: var(--bg-panel);
+    padding: 22px 24px;
+    color: var(--text-main);
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .pair-card h2 {
+    margin: 0 0 10px;
+    font-size: 13px;
+    letter-spacing: 0.14em;
+    color: var(--eva-frame);
+  }
+  .pair-card code {
+    display: block;
+    margin: 10px 0;
+    padding: 8px 10px;
+    background: var(--bg-void);
+    border: 1px solid var(--line-soft);
+    color: var(--eva-done);
+    font-size: 11px;
+    word-break: break-all;
+  }
+  .pair-card-actions {
+    margin-top: 14px;
+    display: flex;
+    gap: 8px;
+  }
 </style>
 <link rel="stylesheet" href="/token-lab-ui.css">
 </head>
@@ -2736,10 +2956,11 @@
     <header class="top-bar">
       <div class="brand-cluster">
         <div class="brand-mark">PROJECT KESTREL<span class="brand-sub"><span class="slash">//</span> TELEMETRY</span></div>
-        <nav class="mode-switch-bar" aria-label="Workspace Deck Switch">
-          <button type="button" class="mode-tab is-active" id="modeBtnHud" data-deck-target="hud" aria-pressed="true" title="Live HUD Deck (Alt+1)">[01 // LIVE HUD]</button>
-          <button type="button" class="mode-tab" id="modeBtnLab" data-deck-target="lab" aria-pressed="false" title="Token Lab Deck (Alt+2)">[02 // TOKEN LAB]</button>
-          <button type="button" class="mode-tab mode-tab-toy" id="modeBtnToys" title="Bay-05 Kinetic Toy (Alt+5)">[&#9672; BAY-05]</button>
+        <nav class="mode-switch-bar" aria-label="Workspace Deck Flip">
+          <button type="button" class="mode-tab deck-flip-btn" id="deckFlipBtn" data-target-deck="lab" aria-pressed="false" title="Flip Deck: Live HUD / Token Lab (Alt+F)">
+            <span class="deck-flip-label" id="deckFlipLabel">[FLIP // TOKEN LAB</span>
+            <span class="deck-flip-glyph" id="deckFlipGlyph" aria-hidden="true">&#8635;</span><span class="deck-flip-bracket">]</span>
+          </button>
         </nav>
         <div class="state-tag" id="stateTag">
           <span class="state-dot"></span>
@@ -2787,6 +3008,7 @@
         <button class="fui-btn" id="btnTheme" title="Cycle Evangelion Theme (Hotkey T)">[T] HELIOS</button>
         <div class="sfx-ctrl-group" id="sfxCtrlGroup">
           <button class="fui-btn" id="btnMute" title="Hotkey M">[M] SFX ON</button>
+          <button class="fui-btn" id="btnDroneMute" type="button" title="Toggle Drone Audio (Hotkey D)" aria-pressed="false">[D] DRN ON</button>
           <label class="fui-vol-wrap" id="sfxVolWrap" for="sfxVolume" title="Master SFX &amp; Drone Volume">
             <input
               type="range"
@@ -2931,7 +3153,10 @@
         <section class="panel ticker-panel">
           <div class="panel-header">
             <span class="panel-title"><span class="jp-title">通信履歴</span> <span class="fui-subcode" aria-hidden="true">EVENT // LOG</span></span>
-            <span class="meta" id="logCount">0 件 · EVENTS</span>
+            <span class="log-head-right">
+              <button type="button" class="snippet-toggle-btn" id="btnSnippetToggle" hidden title="Toggle prompt/task snippets on remote">SHOW SNIPPETS</button>
+              <span class="meta" id="logCount">0 件 · EVENTS</span>
+            </span>
           </div>
           <div class="exec-marquee" aria-hidden="true">
             <div class="exec-marquee-track" id="execMarqueeTrack">
@@ -2948,71 +3173,192 @@
       <div class="tl-shell">
         <div class="tl-toolbar">
           <div class="tl-toolbar-title">
-            <span class="tl-masthead">TOKEN LAB // HELIOS ANALYTICS</span>
+            <span class="tl-masthead"><span class="jp-title">効率解析室</span> <span class="fui-subcode">TOKEN LAB // HELIOS ANALYTICS</span></span>
             <span class="tl-badge is-info" id="tlSyncBadge">STANDBY</span>
           </div>
           <div class="tl-toolbar-actions">
+            <span class="tl-kinetic-pill" id="tlKineticStatus" data-active="0" title="Kinetic telemetry loop state">
+              <svg id="tlToolbarPulseSvg" class="tl-toolbar-pulse" width="36" height="14" viewBox="0 0 36 14" aria-hidden="true">
+                <line x1="0" y1="7" x2="36" y2="7" stroke="currentColor" stroke-opacity="0.22" stroke-width="0.7" />
+                <polyline id="tlToolbarPulseLine" fill="none" stroke="currentColor" stroke-width="1.25" points="0,7 8,7 11,3 14,11 17,5 20,8 23,7 36,7" />
+                <circle id="tlToolbarPulsePip" cx="23" cy="7" r="1.4" fill="currentColor" />
+              </svg>
+              <span id="tlKineticStatusText">IDLE</span>
+            </span>
             <span class="tl-meta" id="tlLastUpdated">AWAITING TELEMETRY</span>
+            <button type="button" class="tl-btn" id="tlQuickConnectToggleBtn" aria-expanded="false" aria-controls="tlQuickConnectCard">[+ CONNECT AGENT]</button>
+            <button type="button" class="tl-btn" id="tlDemoToggleBtn" aria-pressed="false">[LOAD DEMO]</button>
             <button type="button" class="tl-btn" id="tlRefreshBtn">REFRESH</button>
           </div>
         </div>
 
-        <!-- 01 // FLIGHT OVERVIEW & RUBRIC v2 -->
-        <section class="tl-section" aria-labelledby="tlSec01Title">
+        <div class="tl-alert-strip" id="tlAlertStrip" role="status" aria-live="polite" hidden>
+          <span class="tl-alert-tag" id="tlAlertTag">ALERT</span>
+          <span class="tl-alert-msg" id="tlAlertMsg">TELEMETRY GATE NOTICE</span>
+          <button type="button" class="tl-alert-dismiss" id="tlAlertDismiss" aria-label="Dismiss alert notice">[×]</button>
+        </div>
+
+        <div class="tl-demo-banner" id="tlDemoBanner" role="status" aria-live="polite" hidden>
+          <div class="tl-demo-banner-copy">
+            <span class="tl-badge is-demo" id="tlDemoBadge">SIMULATED PREVIEW</span>
+            <span class="tl-demo-banner-text">Sample Carbon &rarr; 3 Neon &rarr; Helium telemetry active on cold start &middot; Auto-disengages when live sessions arrive</span>
+          </div>
+          <div class="tl-demo-banner-actions">
+            <button type="button" class="tl-btn tl-btn-accent" id="tlDemoConnectBtn">[+ CONNECT AGENT]</button>
+            <button type="button" class="tl-btn" id="tlDemoExitBtn">[DEMO PREVIEW &middot; EXIT]</button>
+          </div>
+        </div>
+
+        <section class="tl-section tl-quick-connect" id="tlQuickConnectCard" aria-labelledby="tlQuickConnectTitle" hidden>
           <div class="tl-sec-head">
-            <h2 class="tl-sec-title" id="tlSec01Title">01 // FLIGHT OVERVIEW &amp; RUBRIC v2</h2>
+            <h2 class="tl-sec-title" id="tlQuickConnectTitle"><span class="tl-sec-index">00</span> <span class="jp-title">初回接続</span> <span class="fui-subcode">FIRST-FLIGHT QUICK CONNECT</span></h2>
+            <div class="tl-qc-head-actions">
+              <span class="tl-sec-sub">ZERO-CONFIG LOCAL ADAPTERS &middot; 1-CLICK COPY</span>
+              <button type="button" class="tl-btn" id="tlQuickConnectCloseBtn" aria-label="Hide Quick Connect card">[HIDE]</button>
+            </div>
+          </div>
+          <div class="tl-qc-grid" id="tlQuickConnectGrid"></div>
+          <div class="tl-qc-proxy-bar" id="tlQuickConnectProxy"></div>
+        </section>
+
+        <!-- GLANCE // HELIOS SINGLE-CARD FOCAL READOUT -->
+        <section class="tl-section tl-glance-section" id="tlGlanceSection" data-phone-tab="glance" aria-labelledby="tlGlanceTitle">
+          <div class="tl-sec-head">
+            <h2 class="tl-sec-title" id="tlGlanceTitle"><span class="tl-sec-index">GL</span> <span class="jp-title">瞬時監視</span> <span class="fui-subcode">GLANCE // CONTEXT ENVELOPE</span></h2>
+            <span class="tl-badge is-live" id="tlGlanceGateBadge" data-gate="ok">OK</span>
+          </div>
+          <div class="tl-glance-card" id="tlGlanceCard" data-gate="ok">
+            <div class="tl-glance-focal">
+              <svg class="tl-glance-gauge" id="tlGlanceGaugeSvg" width="156" height="156" viewBox="0 0 156 156" role="img" aria-label="Context envelope vernier gauge"></svg>
+              <div class="tl-glance-center">
+                <div class="tl-glance-pct" id="tlGlancePct">0.0%</div>
+                <div class="tl-glance-ratio" id="tlGlanceRatio">0 / —</div>
+              </div>
+            </div>
+            <div class="tl-glance-meta">
+              <div class="tl-glance-title-row">
+                <span class="tl-glance-chat-title" id="tlGlanceChatTitle">STANDBY // AWAITING TELEMETRY</span>
+              </div>
+              <div class="tl-glance-status-line" id="tlGlanceStatusLine">
+                <span id="tlGlanceFamily">OTHER</span>
+                <span aria-hidden="true">&middot;</span>
+                <span id="tlGlanceGateText">GATE: OK</span>
+                <span aria-hidden="true">&middot;</span>
+                <span id="tlGlanceWindow">WIN: —</span>
+              </div>
+              <div class="tl-glance-counters">
+                <div class="tl-mini-stat">
+                  <div class="tl-mini-stat-lbl">SUBAGENTS</div>
+                  <div class="tl-mini-stat-val" id="tlGlanceSubs">0</div>
+                </div>
+                <div class="tl-mini-stat">
+                  <div class="tl-mini-stat-lbl">ALERTS SENT</div>
+                  <div class="tl-mini-stat-val" id="tlGlanceAlertsSent">0</div>
+                </div>
+                <div class="tl-mini-stat">
+                  <div class="tl-mini-stat-lbl">ALERTS FAIL</div>
+                  <div class="tl-mini-stat-val" id="tlGlanceAlertsFail">0</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 01 // FLIGHT OVERVIEW & RUBRIC v2 -->
+        <section class="tl-section" id="tlOverviewSection" data-phone-tab="context" aria-labelledby="tlSec01Title">
+          <div class="tl-sec-head">
+            <h2 class="tl-sec-title" id="tlSec01Title"><span class="tl-sec-index">01</span> <span class="jp-title">飛行総括</span> <span class="fui-subcode">FLIGHT OVERVIEW &amp; RUBRIC v2</span></h2>
             <span class="tl-sec-sub">CONTEXT ENVELOPE LOCKS: 65K TARGET · 85K WARN · 110K SUB · 120K HARD</span>
           </div>
           <div class="tl-kpi-strip">
             <div class="tl-kpi">
-              <div class="tl-kpi-label">TOTAL CONVERSATIONS</div>
-              <div class="tl-kpi-value" id="tlKpiConvs">0</div>
-              <div class="tl-kpi-note">INDEXED FLIGHTS</div>
+              <div class="tl-kpi-row">
+                <svg class="tl-kpi-dial" id="tlDialConvs" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"></svg>
+                <div class="tl-kpi-body">
+                  <div class="tl-kpi-label">総対話 · CONVERSATIONS</div>
+                  <div class="tl-kpi-value" id="tlKpiConvs">0</div>
+                </div>
+              </div>
+              <div class="tl-kpi-foot">
+                <div class="tl-kpi-note">INDEXED FLIGHTS</div>
+                <span class="tl-kpi-tag" id="tlTagConvs">IDX</span>
+              </div>
             </div>
             <div class="tl-kpi">
-              <div class="tl-kpi-label">TOTAL CALLS</div>
-              <div class="tl-kpi-value" id="tlKpiCalls">0</div>
-              <div class="tl-kpi-note">MODEL INVOCATIONS</div>
+              <div class="tl-kpi-row">
+                <svg class="tl-kpi-dial" id="tlDialCalls" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"></svg>
+                <div class="tl-kpi-body">
+                  <div class="tl-kpi-label">総呼出 · TOTAL CALLS</div>
+                  <div class="tl-kpi-value" id="tlKpiCalls">0</div>
+                </div>
+              </div>
+              <div class="tl-kpi-foot">
+                <div class="tl-kpi-note">MODEL INVOCATIONS</div>
+                <span class="tl-kpi-tag" id="tlTagCalls">AVG 0/F</span>
+              </div>
             </div>
             <div class="tl-kpi">
-              <div class="tl-kpi-label">TOTAL TOKENS</div>
-              <div class="tl-kpi-value" id="tlKpiTokens">0</div>
-              <div class="tl-kpi-note" id="tlKpiTokensNote">0 TOTAL TOKENS</div>
+              <div class="tl-kpi-row">
+                <svg class="tl-kpi-dial" id="tlDialTokens" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"></svg>
+                <div class="tl-kpi-body">
+                  <div class="tl-kpi-label">総消費 · TOTAL TOKENS</div>
+                  <div class="tl-kpi-value" id="tlKpiTokens">0</div>
+                </div>
+              </div>
+              <div class="tl-kpi-foot">
+                <div class="tl-kpi-note" id="tlKpiTokensNote">0 TOTAL TOKENS</div>
+                <span class="tl-kpi-tag" id="tlTagTokens">VOL</span>
+              </div>
             </div>
             <div class="tl-kpi">
-              <div class="tl-kpi-label">ACTIVE NODES</div>
-              <div class="tl-kpi-value" id="tlKpiNodes">0</div>
-              <div class="tl-kpi-note" id="tlKpiNodesNote">0 REGISTERED</div>
+              <div class="tl-kpi-row">
+                <svg class="tl-kpi-dial" id="tlDialNodes" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"></svg>
+                <div class="tl-kpi-body">
+                  <div class="tl-kpi-label">稼働拠点 · ACTIVE NODES</div>
+                  <div class="tl-kpi-value" id="tlKpiNodes">0</div>
+                </div>
+              </div>
+              <div class="tl-kpi-foot">
+                <div class="tl-kpi-note" id="tlKpiNodesNote">0 REGISTERED</div>
+                <span class="tl-kpi-tag" id="tlTagNodes">SYNC</span>
+              </div>
             </div>
           </div>
 
           <div class="tl-overview-grid">
             <div class="tl-subcard">
               <div class="tl-subcard-head">
-                <span class="tl-subcard-title">RUBRIC v2 EFFICIENCY SCORE</span>
+                <span class="tl-subcard-title">評価 // RUBRIC v2 EFFICIENCY</span>
                 <span class="tl-meta">85K / 120K LOCK TELEMETRY</span>
               </div>
               <div class="tl-rubric-top">
                 <div class="tl-grade-box" id="tlGradeBox" data-grade="—">
-                  <div class="tl-grade-letter" id="tlGradeLetter">—</div>
-                  <div class="tl-grade-score" id="tlGradeScore">0 / 100</div>
+                  <svg id="tlRubricDialSvg" class="tl-rubric-dial" width="112" height="112" viewBox="0 0 112 112" aria-hidden="true"></svg>
+                  <div class="tl-grade-center">
+                    <div class="tl-grade-letter" id="tlGradeLetter">—</div>
+                    <div class="tl-grade-score" id="tlGradeScore">0 / 100</div>
+                  </div>
                 </div>
                 <div class="tl-metric-grid">
-                  <div class="tl-mini-stat">
+                  <div class="tl-mini-stat tl-has-bar">
                     <div class="tl-mini-stat-lbl">S_1 RATE</div>
                     <div class="tl-mini-stat-val" id="tlMetricS1">0.0%</div>
+                    <div class="tl-mini-bar" aria-hidden="true"><div class="tl-mini-bar-fill is-ok" id="tlBarS1" style="width:0%"></div></div>
                   </div>
-                  <div class="tl-mini-stat">
+                  <div class="tl-mini-stat tl-has-bar">
                     <div class="tl-mini-stat-lbl">MEDIAN T_TASK</div>
                     <div class="tl-mini-stat-val" id="tlMetricTTask">0</div>
+                    <div class="tl-mini-bar" aria-hidden="true"><div class="tl-mini-bar-fill is-info" id="tlBarTTask" style="width:0%"></div></div>
                   </div>
-                  <div class="tl-mini-stat">
+                  <div class="tl-mini-stat tl-has-bar">
                     <div class="tl-mini-stat-lbl">LEAN CALL RATE</div>
                     <div class="tl-mini-stat-val" id="tlMetricLean">0.0%</div>
+                    <div class="tl-mini-bar" aria-hidden="true"><div class="tl-mini-bar-fill is-ok" id="tlBarLean" style="width:0%"></div></div>
                   </div>
-                  <div class="tl-mini-stat">
+                  <div class="tl-mini-stat tl-has-bar">
                     <div class="tl-mini-stat-lbl">LOCK BREACHES (24H / TOT)</div>
                     <div class="tl-mini-stat-val" id="tlMetricBreaches">0 / 0</div>
+                    <div class="tl-mini-bar" aria-hidden="true"><div class="tl-mini-bar-fill is-danger" id="tlBarBreaches" style="width:0%"></div></div>
                   </div>
                 </div>
               </div>
@@ -3020,12 +3366,21 @@
 
             <div class="tl-subcard">
               <div class="tl-subcard-head">
-                <span class="tl-subcard-title">DELTA_G GLIDE PATH</span>
+                <span class="tl-subcard-title">滑空 // DELTA_G GLIDE PATH</span>
                 <span class="tl-badge is-live" id="tlGlideBadge">CRUISE</span>
               </div>
-              <div class="tl-glide-track" aria-label="Quota glide path utilization">
-                <div class="tl-glide-fill" id="tlGlideFill" data-mode="CRUISE"></div>
-                <div class="tl-glide-marker" id="tlGlideMarker" title="Delta_G Offset"></div>
+              <div class="tl-glide-instruments">
+                <svg id="tlGlideDialSvg" class="tl-glide-dial" width="88" height="58" viewBox="0 0 88 58" aria-label="Delta_G bipolar attitude dial"></svg>
+                <div class="tl-glide-track-col">
+                  <div class="tl-glide-track" aria-label="Quota glide path utilization">
+                    <div class="tl-glide-fill" id="tlGlideFill" data-mode="CRUISE"></div>
+                    <div class="tl-glide-marker" id="tlGlideMarker" title="Delta_G Offset"></div>
+                  </div>
+                  <div class="tl-glide-scale" aria-hidden="true">
+                    <span>-0.50</span><span>-0.15</span><span>0.00</span><span>+0.15</span><span>+0.50</span>
+                  </div>
+                </div>
+                <canvas id="tlLissajousCanvas" class="tl-lissajous-canvas" width="96" height="58" aria-label="Glide mode phase sync scope"></canvas>
               </div>
               <div class="tl-glide-stats">
                 <div class="tl-mini-stat">
@@ -3047,37 +3402,42 @@
           <div class="tl-bottom-overview">
             <div class="tl-subcard">
               <div class="tl-subcard-head">
-                <span class="tl-subcard-title">3-TIER COMPLIANCE</span>
+                <span class="tl-subcard-title">階層 // 3-TIER COMPLIANCE</span>
                 <span class="tl-meta">SHARD / LEAF / DEPTH-2</span>
               </div>
-              <div class="tl-tier-bar" aria-hidden="true">
-                <div class="tl-tier-seg-neon" id="tlTierNeonSeg" style="width:0%"></div>
-                <div class="tl-tier-seg-helium" id="tlTierHeliumSeg" style="width:0%"></div>
-                <div class="tl-tier-seg-other" id="tlTierOtherSeg" style="width:0%"></div>
-              </div>
-              <div class="tl-tier-stats">
-                <div class="tl-mini-stat">
-                  <div class="tl-mini-stat-lbl">NEON SHARDS</div>
-                  <div class="tl-mini-stat-val" id="tlTierNeonCount">0</div>
-                </div>
-                <div class="tl-mini-stat">
-                  <div class="tl-mini-stat-lbl">HELIUM LEAVES</div>
-                  <div class="tl-mini-stat-val" id="tlTierHeliumCount">0</div>
-                </div>
-                <div class="tl-mini-stat">
-                  <div class="tl-mini-stat-lbl">DEPTH-2 %</div>
-                  <div class="tl-mini-stat-val" id="tlTierDepth2">0.0%</div>
-                </div>
-                <div class="tl-mini-stat">
-                  <div class="tl-mini-stat-lbl">SUB &gt; 110K</div>
-                  <div class="tl-mini-stat-val" id="tlTierOver110">0</div>
+              <div class="tl-tier-layout">
+                <svg id="tlMagiTriadSvg" class="tl-magi-triad" width="92" height="92" viewBox="0 0 92 92" aria-label="MAGI 3-tier compliance triad"></svg>
+                <div class="tl-tier-body">
+                  <div class="tl-tier-bar" aria-hidden="true">
+                    <div class="tl-tier-seg-neon" id="tlTierNeonSeg" style="width:0%"></div>
+                    <div class="tl-tier-seg-helium" id="tlTierHeliumSeg" style="width:0%"></div>
+                    <div class="tl-tier-seg-other" id="tlTierOtherSeg" style="width:0%"></div>
+                  </div>
+                  <div class="tl-tier-stats">
+                    <div class="tl-mini-stat">
+                      <div class="tl-mini-stat-lbl">NEON SHARDS</div>
+                      <div class="tl-mini-stat-val" id="tlTierNeonCount">0</div>
+                    </div>
+                    <div class="tl-mini-stat">
+                      <div class="tl-mini-stat-lbl">HELIUM LEAVES</div>
+                      <div class="tl-mini-stat-val" id="tlTierHeliumCount">0</div>
+                    </div>
+                    <div class="tl-mini-stat">
+                      <div class="tl-mini-stat-lbl">DEPTH-2 %</div>
+                      <div class="tl-mini-stat-val" id="tlTierDepth2">0.0%</div>
+                    </div>
+                    <div class="tl-mini-stat">
+                      <div class="tl-mini-stat-lbl">SUB &gt; 110K</div>
+                      <div class="tl-mini-stat-val" id="tlTierOver110">0</div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
 
             <div class="tl-subcard">
               <div class="tl-subcard-head">
-                <span class="tl-subcard-title">ANTI-COBRA FLAGS</span>
+                <span class="tl-subcard-title">監査 // ANTI-COBRA GATES</span>
                 <span class="tl-meta">BEHAVIORAL INTEGRITY GATES</span>
               </div>
               <div class="tl-flag-strip" id="tlFlagStrip">
@@ -3090,10 +3450,63 @@
           </div>
         </section>
 
-        <!-- 02 // MODEL & QUOTA MATRIX -->
-        <section class="tl-section" aria-labelledby="tlSec02Title">
+        <!-- FX // HELIOS KINETIC RESONANCE SANDBOX -->
+        <section class="tl-section tl-toy-section" id="tlToySection" data-phone-tab="more" data-toy-active-mode="swarm" aria-labelledby="tlSecToyTitle">
           <div class="tl-sec-head">
-            <h2 class="tl-sec-title" id="tlSec02Title">02 // MODEL &amp; QUOTA MATRIX</h2>
+            <h2 class="tl-sec-title" id="tlSecToyTitle"><span class="tl-sec-index">FX</span> <span class="jp-title">運動共鳴槽</span> <span class="fui-subcode">HELIOS KINETIC RESONANCE SANDBOX</span></h2>
+            <span class="tl-sec-sub" id="tlToyTelemetryReadout">SWARM // 280 GRAINS · READY</span>
+          </div>
+          <div class="tl-toy-controls">
+            <div class="tl-btn-group" id="tlToyModeGroup" role="group" aria-label="Resonance field mode">
+              <button type="button" class="tl-btn is-active" data-toy-mode="swarm">ORBITAL SWARM</button>
+              <button type="button" class="tl-btn" data-toy-mode="chladni">CHLADNI CYMATICS</button>
+              <button type="button" class="tl-btn" data-toy-mode="phase">PHASE SCOPE</button>
+              <button type="button" class="tl-btn tl-btn-merkaba" data-toy-mode="merkaba">3D MERKABA</button>
+            </div>
+            <div class="tl-toy-2d-controls" id="tlToy2dControls">
+              <button type="button" class="tl-btn" id="tlToyPolarityBtn" data-polarity="attract">POLARITY: ATTRACT</button>
+              <label class="tl-toy-slider" for="tlToyDriveRange">
+                <span>DRIVE</span>
+                <input type="range" id="tlToyDriveRange" min="0.2" max="2.4" step="0.05" value="1.0">
+                <span class="tl-toy-slider-val" id="tlToyDriveVal">1.00</span>
+              </label>
+              <label class="tl-toy-slider" for="tlToyHarmonicRange">
+                <span>HARMONIC</span>
+                <input type="range" id="tlToyHarmonicRange" min="1" max="12" step="1" value="5">
+                <span class="tl-toy-slider-val" id="tlToyHarmonicVal">5</span>
+              </label>
+            </div>
+            <div class="tl-toy-3d-controls" id="tlToy3dControls" hidden>
+              <span class="tl-badge is-warn" id="tlToyFeedBadge">BUNDLED</span>
+              <div class="tl-btn-group tl-inline-toy-list" id="tlInlineToyList" role="group" aria-label="3D Kinetic Toy Selector" hidden></div>
+              <span class="tl-meta tl-toy-3d-spec" id="tlToy3dSpec">DUAL-TRIAD CSG &middot; 16,384 SILICA GRAINS &middot; A2 110HZ</span>
+            </div>
+            <div class="tl-toy-actions">
+              <span class="tl-toy-2d-actions" id="tlToy2dActions">
+                <button type="button" class="tl-btn" id="tlToyImpulseBtn">IMPULSE</button>
+                <button type="button" class="tl-btn" id="tlToyReseedBtn">SYNC WEIGHTS</button>
+              </span>
+              <button type="button" class="tl-btn" id="tlToySyncFeedBtn" hidden title="Refresh /api/toys manifest">SYNC FEED</button>
+              <a class="tl-btn" id="tlToyStandaloneLink" href="/toys/merkaba-chladni.html" target="_blank" rel="noopener" hidden title="Open clean standalone view">STANDALONE &#8599;</a>
+              <button type="button" class="tl-btn tl-btn-accent" id="tlToyStageExpandBtn" aria-pressed="false" title="Toggle expanded resonance stage">EXPAND &#10530;</button>
+            </div>
+          </div>
+          <div class="tl-toy-stage" id="tlToyStage">
+            <canvas id="tlToyCanvas" aria-label="Interactive token resonance field"></canvas>
+            <div class="tl-toy-hud tl-toy-hud-tl" id="tlToyHudMode">MODE: SWARM // ATTRACT</div>
+            <div class="tl-toy-hud tl-toy-hud-tr" id="tlToyHudLocked">WEIGHTS: BALANCED</div>
+            <div class="tl-toy-hud tl-toy-hud-bl">DRAG / CLICK FIELD TO COUPLE</div>
+            <div class="tl-toy-hud tl-toy-hud-br" id="tlToyHudDrive">N=280 · K=5 · D=1.00</div>
+            <div class="tl-toy-3d-wrap" id="tlToy3dWrap" aria-hidden="true" hidden>
+              <iframe id="tlToyMerkabaFrame" class="tl-toy-merkaba-frame" sandbox="allow-scripts allow-same-origin" title="Merkaba 3D Chladni Resonator" src="about:blank"></iframe>
+            </div>
+          </div>
+        </section>
+
+        <!-- 02 // MODEL & QUOTA MATRIX -->
+        <section class="tl-section" id="tlMatrixSection" data-phone-tab="context" aria-labelledby="tlSec02Title">
+          <div class="tl-sec-head">
+            <h2 class="tl-sec-title" id="tlSec02Title"><span class="tl-sec-index">02</span> <span class="jp-title">機体配分</span> <span class="fui-subcode">MODEL &amp; QUOTA MATRIX</span></h2>
             <span class="tl-sec-sub">9-FAMILY SHARE &amp; LIVE /API/QUOTA POOLS</span>
           </div>
           <div class="tl-matrix-grid">
@@ -3128,9 +3541,9 @@
         </section>
 
         <!-- 03 // SESSION FLIGHT LEDGER -->
-        <section class="tl-section" aria-labelledby="tlSec03Title">
+        <section class="tl-section" id="tlLedgerSection" data-phone-tab="flight" aria-labelledby="tlSec03Title">
           <div class="tl-sec-head">
-            <h2 class="tl-sec-title" id="tlSec03Title">03 // SESSION FLIGHT LEDGER</h2>
+            <h2 class="tl-sec-title" id="tlSec03Title"><span class="tl-sec-index">03</span> <span class="jp-title">航跡台帳</span> <span class="fui-subcode">SESSION FLIGHT LEDGER</span></h2>
             <span class="tl-sec-sub" id="tlLedgerCount">0 / 0 FLIGHTS</span>
           </div>
           <div class="tl-filter-bar">
@@ -3172,9 +3585,9 @@
         </section>
 
         <!-- 04 // FLEET NODES -->
-        <section class="tl-section" aria-labelledby="tlSec04Title">
+        <section class="tl-section" id="tlFleetSection" data-phone-tab="more" aria-labelledby="tlSec04Title">
           <div class="tl-sec-head">
-            <h2 class="tl-sec-title" id="tlSec04Title">04 // FLEET NODES</h2>
+            <h2 class="tl-sec-title" id="tlSec04Title"><span class="tl-sec-index">04</span> <span class="jp-title">拠点同期</span> <span class="fui-subcode">FLEET NODES</span></h2>
             <span class="tl-sec-sub">PUSH TELEMETRY CONNECTORS</span>
           </div>
           <div class="tl-nodes-grid" id="tlNodesGrid">
@@ -3211,6 +3624,13 @@
       </div>
     </footer>
 
+    <nav class="phone-tab-bar" id="phoneTabBar" role="tablist" aria-label="Phone Telemetry Navigation">
+      <button type="button" class="phone-tab-btn is-active" id="phoneTabGlance" role="tab" aria-selected="true" aria-controls="tlGlanceSection" tabindex="0" data-phone-tab="glance">GLANCE</button>
+      <button type="button" class="phone-tab-btn" id="phoneTabContext" role="tab" aria-selected="false" aria-controls="tlOverviewSection" tabindex="-1" data-phone-tab="context">CONTEXT</button>
+      <button type="button" class="phone-tab-btn" id="phoneTabFlight" role="tab" aria-selected="false" aria-controls="tlLedgerSection" tabindex="-1" data-phone-tab="flight">FLIGHT</button>
+      <button type="button" class="phone-tab-btn" id="phoneTabMore" role="tab" aria-selected="false" aria-controls="tlFleetSection" tabindex="-1" data-phone-tab="more">MORE</button>
+    </nav>
+
     <div class="hazard-rail bottom" aria-hidden="true"><div class="hazard-strip"></div></div>
   </div>
 
@@ -3224,6 +3644,54 @@
   const params = new URLSearchParams(window.location.search);
   if (params.get("compact") === "1") document.body.classList.add("compact");
   if (params.get("transparent") === "1") document.body.classList.add("transparent");
+
+  const MODEL_CATALOG = (window.KESTREL_MODELS && Array.isArray(window.KESTREL_MODELS.families) && window.KESTREL_MODELS.families.length)
+    ? window.KESTREL_MODELS
+    : null;
+  const DEFAULT_TIER_DEFS = [
+    { id: "CARBON", short: "C", color: "#f59e0b" },
+    { id: "NEON", short: "N", color: "#b948ff" },
+    { id: "HELIUM", short: "H", color: "#00b4cc" },
+    { id: "HYDROGEN", short: "Y", color: "#ffcc00" },
+    { id: "ARGON", short: "A", color: "#38bdf8" },
+    { id: "CLAUDE", short: "L", color: "#fb923c" },
+    { id: "FLASH", short: "F", color: "#5ee39b" },
+    { id: "LOCAL", short: "M", color: "#a3e635" },
+    { id: "OPENAI", short: "G", color: "#2dd4bf" },
+    { id: "GEMINI", short: "P", color: "#4cc9f0" },
+    { id: "OTHER", short: "O", color: "#a4aebe" }
+  ];
+  const TIER_DEFS = MODEL_CATALOG ? MODEL_CATALOG.families : DEFAULT_TIER_DEFS;
+  const TIER_KEYS = TIER_DEFS.map((f) => String(f.id || "OTHER").toUpperCase());
+  const TIER_SHORT = Object.fromEntries(
+    TIER_DEFS.map((f) => {
+      const id = String(f.id || "OTHER").toUpperCase();
+      return [id, String(f.short || id.slice(0, 1)).toUpperCase()];
+    })
+  );
+  const TIER_FALLBACK_IDX = Math.max(0, TIER_KEYS.length - 1);
+  const LIVE_FRESH_MS = 2 * 60 * 1000;
+
+  function _hexToRgb(hex, fallback) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return fallback || [164, 174, 190];
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function _buildTierPalette(overrides, mono) {
+    const tierRgb = TIER_DEFS.map((f) => {
+      const id = String(f.id || "OTHER").toUpperCase();
+      if (overrides && overrides[id]) return overrides[id];
+      const rgb = _hexToRgb(f.color, [164, 174, 190]);
+      if (mono) {
+        const y = Math.round(0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]);
+        return [y, y, y];
+      }
+      return rgb;
+    });
+    return { tierRgb, tierCss: tierRgb.map((c) => `${c[0]},${c[1]},${c[2]}`) };
+  }
 
   const THEME_ORDER = ["helios", "original", "modern", "mono"];
   const EVA_THEMES = {
@@ -3242,16 +3710,14 @@
       text:     [246, 239, 233],
       gridAlpha: 0.065,
       baseAlpha: 0.085,
-      // Indexed by TIER_KEYS: 0 CARBON, 1 NEON, 2 HELIUM, 3 HYDROGEN, 4 FLASH, 5 OTHER
-      tierRgb: [
-        [227, 28, 24],
-        [192, 84, 255],
-        [0, 180, 204],
-        [255, 204, 0],
-        [94, 227, 155],
-        [164, 174, 190]
-      ],
-      tierCss: ["227,28,24", "192,84,255", "0,180,204", "255,204,0", "94,227,155", "164,174,190"]
+      ..._buildTierPalette({
+        CARBON: [227, 28, 24],
+        NEON: [192, 84, 255],
+        HELIUM: [0, 180, 204],
+        HYDROGEN: [255, 204, 0],
+        FLASH: [94, 227, 155],
+        OTHER: [164, 174, 190]
+      }, false)
     },
     helios: {
       label: "[T] HELIOS",
@@ -3268,15 +3734,14 @@
       text:     [244, 245, 248],
       gridAlpha: 0.085,
       baseAlpha: 0.092,
-      tierRgb: [
-        [255, 51, 0],
-        [255, 204, 0],
-        [0, 180, 204],
-        [255, 204, 0],
-        [94, 227, 155],
-        [164, 174, 190]
-      ],
-      tierCss: ["255,51,0", "255,204,0", "0,180,204", "255,204,0", "94,227,155", "164,174,190"]
+      ..._buildTierPalette({
+        CARBON: [255, 51, 0],
+        NEON: [255, 204, 0],
+        HELIUM: [0, 180, 204],
+        HYDROGEN: [255, 204, 0],
+        FLASH: [94, 227, 155],
+        OTHER: [164, 174, 190]
+      }, false)
     },
     modern: {
       label: "[T] MOD",
@@ -3293,15 +3758,14 @@
       text:     [244, 244, 245],
       gridAlpha: 0.048,
       baseAlpha: 0.075,
-      tierRgb: [
-        [224, 54, 28],
-        [157, 124, 255],
-        [0, 180, 204],
-        [255, 204, 0],
-        [94, 227, 155],
-        [164, 174, 190]
-      ],
-      tierCss: ["224,54,28", "157,124,255", "0,180,204", "255,204,0", "94,227,155", "164,174,190"]
+      ..._buildTierPalette({
+        CARBON: [224, 54, 28],
+        NEON: [157, 124, 255],
+        HELIUM: [0, 180, 204],
+        HYDROGEN: [255, 204, 0],
+        FLASH: [94, 227, 155],
+        OTHER: [164, 174, 190]
+      }, false)
     },
     mono: {
       label: "[T] MONO",
@@ -3318,15 +3782,14 @@
       text:     [233, 233, 233],
       gridAlpha: 0.045,
       baseAlpha: 0.075,
-      tierRgb: [
-        [255, 255, 255],
-        [224, 224, 224],
-        [196, 196, 196],
-        [172, 172, 172],
-        [210, 210, 210],
-        [140, 140, 140]
-      ],
-      tierCss: ["255,255,255", "224,224,224", "196,196,196", "172,172,172", "210,210,210", "140,140,140"]
+      ..._buildTierPalette({
+        CARBON: [255, 255, 255],
+        NEON: [224, 224, 224],
+        HELIUM: [196, 196, 196],
+        HYDROGEN: [172, 172, 172],
+        FLASH: [210, 210, 210],
+        OTHER: [140, 140, 140]
+      }, true)
     }
   };
 
@@ -3381,8 +3844,8 @@
 
   const FLUX_SLOTS = 20;
   const CTX_MAX = 100000;
-  const CTX_APPROACH = 65000;
-  const CTX_LOCK = 85000;
+  const CTX_APPROACH = Number((MODEL_CATALOG && MODEL_CATALOG.gates && MODEL_CATALOG.gates.approach) || (65 * 1000));
+  const CTX_LOCK = Number((MODEL_CATALOG && MODEL_CATALOG.gates && MODEL_CATALOG.gates.lock) || (85 * 1000));
 
   const DEMO_EVENTS = {
     IDLE: {
@@ -3560,6 +4023,7 @@
   const elMarqueeTrack = $("execMarqueeTrack");
   const elBtnTheme = $("btnTheme");
   const elBtnMute = $("btnMute");
+  const elBtnDroneMute = $("btnDroneMute");
   const elSfxVolume = $("sfxVolume");
   const elSfxVolumeVal = $("sfxVolumeVal");
   const elSfxVolWrap = $("sfxVolWrap");
@@ -3591,6 +4055,8 @@
     contextTokens: 0,
     fluxSamples: [],
     logEntries: [],
+    redacted: false,
+    isRemotePrefsActive: false,
     pin: { mode: "auto", pinned_id: null, active_id: null, active_title: "" },
     chats: [],
     agents: {
@@ -3609,6 +4075,10 @@
     focusedChatIdx: -1,
     muted: (() => {
       try { return localStorage.getItem("kestrel_hype_muted") === "1"; }
+      catch (_) { return false; }
+    })(),
+    droneMuted: (() => {
+      try { return localStorage.getItem("kestrel_hype_drone_muted") === "1"; }
       catch (_) { return false; }
     })(),
     lastActivityMs: Date.now(),
@@ -3685,6 +4155,234 @@
   let audioCtx = null;
   let sfxBus = null;
   let droneRig = null;
+
+  const SFX_EXPECTED_KEYS = [
+    "ui-tick",
+    "ui-press",
+    "ui-detent",
+    "ui-latch-on",
+    "ui-latch-off",
+    "state-thinking",
+    "state-executing",
+    "state-subagent",
+    "drone-bed-mid",
+    "drone-bed-sub"
+  ];
+  const SFX_STATIC_MANIFEST = {
+    "ui-tick": { file: "ui-tick.wav", loop: false },
+    "ui-press": { file: "ui-press.wav", loop: false },
+    "ui-detent": { file: "ui-detent.wav", loop: false },
+    "ui-latch-on": { file: "ui-latch-on.wav", loop: false },
+    "ui-latch-off": { file: "ui-latch-off.wav", loop: false },
+    "state-thinking": { file: "state-thinking.wav", loop: false },
+    "state-executing": { file: "state-executing.wav", loop: false },
+    "state-subagent": { file: "state-subagent.wav", loop: false },
+    "drone-bed-mid": { file: "drone-bed-mid.wav", loop: true, fundamentalHz: 70.489 },
+    "drone-bed-sub": { file: "drone-bed-sub.wav", loop: true, fundamentalHz: 46.382 }
+  };
+  const DRONE_MID_TARGET_HZ = 73.42; // D2
+  const DRONE_SUB_TARGET_HZ = 36.71; // D1
+  const DRONE_MID_RATE_MIN = 0.82;
+  const DRONE_MID_RATE_MAX = 1.22;
+  const DRONE_SUB_RATE_MIN = 0.75;
+  const DRONE_SUB_RATE_MAX = 1.22;
+  const sfxBank = {
+    ctx: null,
+    promise: null,
+    ready: false,
+    buffers: Object.create(null),
+    meta: Object.create(null),
+    loadedKeys: [],
+    failedKeys: [],
+    lastError: null,
+    fallbackCount: 0,
+    droneWavActive: false
+  };
+
+  function clampRange(v, lo, hi) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return lo;
+    return Math.max(lo, Math.min(hi, n));
+  }
+
+  async function fetchSfxWithTimeout(url, opts, timeoutMs = 4000) {
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl
+      ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, Math.max(1, Number(timeoutMs) || 4000))
+      : null;
+    try {
+      const merged = ctrl ? { ...(opts || {}), signal: ctrl.signal } : (opts || undefined);
+      return await fetch(url, merged);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
+  function resetSfxBankForCtx(ctx) {
+    sfxBank.ctx = ctx || null;
+    sfxBank.promise = null;
+    sfxBank.ready = false;
+    sfxBank.buffers = Object.create(null);
+    sfxBank.meta = Object.create(null);
+    sfxBank.loadedKeys = [];
+    sfxBank.failedKeys = [];
+    sfxBank.lastError = null;
+    sfxBank.droneWavActive = false;
+  }
+
+  function teardownDroneWavBeds(rig) {
+    if (!rig || !rig.wavBeds) return;
+    const wb = rig.wavBeds;
+    rig.wavBeds = null;
+    const stopAndDisconnect = (node, isSrc) => {
+      if (!node) return;
+      if (isSrc && typeof node.stop === "function") {
+        try { node.stop(); } catch (_) {}
+      }
+      if (typeof node.disconnect === "function") {
+        try { node.disconnect(); } catch (_) {}
+      }
+    };
+    stopAndDisconnect(wb.midSrc, true);
+    stopAndDisconnect(wb.midLP, false);
+    stopAndDisconnect(wb.midGain, false);
+    stopAndDisconnect(wb.subSrc, true);
+    stopAndDisconnect(wb.subLP, false);
+    stopAndDisconnect(wb.subGain, false);
+    sfxBank.droneWavActive = false;
+  }
+
+  function ensureSfxBank(ctxOverride) {
+    const ctx = ctxOverride || audioCtx;
+    if (!ctx || typeof ctx.decodeAudioData !== "function") return Promise.resolve(sfxBank);
+    if (window.location && window.location.protocol === "file:") return Promise.resolve(sfxBank);
+    if (typeof fetch !== "function") return Promise.resolve(sfxBank);
+    if (sfxBank.ctx !== ctx) {
+      resetSfxBankForCtx(ctx);
+    }
+    if (sfxBank.promise) return sfxBank.promise;
+
+    const missingKeys = SFX_EXPECTED_KEYS.filter((k) => !sfxBank.buffers[k]);
+    if (missingKeys.length === 0) {
+      sfxBank.loadedKeys = SFX_EXPECTED_KEYS.slice();
+      sfxBank.failedKeys = [];
+      sfxBank.ready = true;
+      return Promise.resolve(sfxBank);
+    }
+
+    sfxBank.promise = (async () => {
+      let manifestAssets = SFX_STATIC_MANIFEST;
+      try {
+        const res = await fetchSfxWithTimeout("./sfx/manifest.json", { cache: "no-cache" });
+        if (res && res.ok) {
+          const json = await res.json();
+          if (json && json.assets && typeof json.assets === "object") {
+            manifestAssets = { ...SFX_STATIC_MANIFEST, ...json.assets };
+          }
+        }
+      } catch (err) {
+        if (sfxBank.ctx === ctx) {
+          sfxBank.lastError = `manifest: ${err && err.message ? err.message : err}`;
+        }
+      }
+
+      const failed = [];
+      const tasks = missingKeys.map(async (key) => {
+        try {
+          const meta = manifestAssets[key] || SFX_STATIC_MANIFEST[key];
+          const fileName = meta && meta.file ? meta.file : `${key}.wav`;
+          const resp = await fetchSfxWithTimeout(`./sfx/${fileName}`);
+          if (!resp || !resp.ok) throw new Error(`HTTP ${resp ? resp.status : "ERR"} for ${fileName}`);
+          const raw = await resp.arrayBuffer();
+          const decoded = await ctx.decodeAudioData(raw.slice(0));
+          if (sfxBank.ctx !== ctx) return;
+          sfxBank.buffers[key] = decoded;
+          sfxBank.meta[key] = meta || { file: fileName };
+        } catch (err) {
+          failed.push(key);
+          if (sfxBank.ctx === ctx) {
+            sfxBank.lastError = `${key}: ${err && err.message ? err.message : err}`;
+          }
+        }
+      });
+
+      await Promise.allSettled(tasks);
+      if (sfxBank.ctx !== ctx) return sfxBank;
+
+      sfxBank.loadedKeys = SFX_EXPECTED_KEYS.filter((k) => Boolean(sfxBank.buffers[k]));
+      sfxBank.failedKeys = SFX_EXPECTED_KEYS.filter((k) => !sfxBank.buffers[k]);
+      sfxBank.ready = sfxBank.loadedKeys.length > 0;
+      if (sfxBank.loadedKeys.length < SFX_EXPECTED_KEYS.length) {
+        sfxBank.promise = null;
+      }
+
+      if (droneRig && droneRig.ctx === ctx && ctx.state === "running") {
+        attachDroneWavBeds(ctx, droneRig);
+        syncDroneState();
+      }
+      return sfxBank;
+    })().catch((err) => {
+      if (sfxBank.ctx === ctx) {
+        sfxBank.lastError = `bank: ${err && err.message ? err.message : err}`;
+        if (sfxBank.loadedKeys.length < SFX_EXPECTED_KEYS.length) {
+          sfxBank.promise = null;
+        }
+      }
+      return sfxBank;
+    });
+
+    return sfxBank.promise;
+  }
+
+  function waitForSfxBank(ctx, timeoutMs = 1500) {
+    const p = ensureSfxBank(ctx);
+    if (sfxBank.ready && sfxBank.loadedKeys.length === SFX_EXPECTED_KEYS.length) return p;
+    return new Promise((resolve) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        resolve(sfxBank);
+      }, Math.max(0, Number(timeoutMs) || 1500));
+      p.then((b) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(b);
+      }).catch(() => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(sfxBank);
+      });
+    });
+  }
+
+  window.__kestrelAudioState = function kestrelAudioState() {
+    const dronePitch = (droneRig && droneRig.wavBeds)
+      ? {
+          midHz: droneRig.wavBeds.midHz,
+          midRate: Number((droneRig.wavBeds.midRate || 0).toFixed(6)),
+          midEffectiveHz: Number(((droneRig.wavBeds.midHz || 0) * (droneRig.wavBeds.midRate || 0)).toFixed(3)),
+          subHz: droneRig.wavBeds.subHz,
+          subRate: Number((droneRig.wavBeds.subRate || 0).toFixed(6)),
+          subEffectiveHz: Number(((droneRig.wavBeds.subHz || 0) * (droneRig.wavBeds.subRate || 0)).toFixed(3))
+        }
+      : null;
+    return {
+      bankReady: Boolean(sfxBank.ready),
+      loadedCount: sfxBank.loadedKeys.length,
+      expectedCount: SFX_EXPECTED_KEYS.length,
+      loadedKeys: sfxBank.loadedKeys.slice(),
+      failedKeys: sfxBank.failedKeys.slice(),
+      lastError: sfxBank.lastError || null,
+      fallbackCount: sfxBank.fallbackCount,
+      droneWavActive: Boolean(sfxBank.droneWavActive),
+      dronePitch,
+      muted: Boolean(store.muted),
+      volume: clamp01(store.volume ?? 0.8)
+    };
+  };
 
   const MASTER_MAX_GAIN = 0.85;
   const IDLE_DRONE_GAIN_SCALE = 0.5;
@@ -3884,11 +4582,89 @@
       chassisIrBuf,
       satCurve
     };
+    ensureSfxBank(ctx);
     return sfxBus;
+  }
+
+  function attachDroneWavBeds(ctx, rig) {
+    if (!ctx || !rig || rig.ctx !== ctx || ctx.state === "closed") return null;
+    if (typeof ctx.createBufferSource !== "function") return null;
+    const midBuf = sfxBank.buffers["drone-bed-mid"];
+    const subBuf = sfxBank.buffers["drone-bed-sub"];
+    if (!midBuf && !subBuf) return rig.wavBeds || null;
+
+    if (!rig.wavBeds) {
+      rig.wavBeds = {
+        midSrc: null, midLP: null, midGain: null, midHz: 70.489, midRate: 0,
+        subSrc: null, subLP: null, subGain: null, subHz: 46.382, subRate: 0
+      };
+    }
+    const wb = rig.wavBeds;
+    const now = ctx.currentTime || 0;
+
+    if (midBuf && !wb.midSrc) {
+      const midSrc = ctx.createBufferSource();
+      midSrc.buffer = midBuf;
+      midSrc.loop = true;
+      const midHz = Number(sfxBank.meta["drone-bed-mid"] && sfxBank.meta["drone-bed-mid"].fundamentalHz) || 70.489;
+      const midRate = clampRange(DRONE_MID_TARGET_HZ / midHz, DRONE_MID_RATE_MIN, DRONE_MID_RATE_MAX);
+      midSrc.playbackRate.setValueAtTime(midRate, now);
+
+      const midLP = ctx.createBiquadFilter();
+      midLP.type = "lowpass";
+      midLP.frequency.setValueAtTime(480, now);
+      midLP.Q.setValueAtTime(0.7, now);
+
+      const midGain = ctx.createGain();
+      midGain.gain.setValueAtTime(0, now);
+
+      midSrc.connect(midLP);
+      midLP.connect(midGain);
+      midGain.connect(rig.masterGain);
+      midSrc.start(now);
+
+      wb.midSrc = midSrc;
+      wb.midLP = midLP;
+      wb.midGain = midGain;
+      wb.midHz = midHz;
+      wb.midRate = midRate;
+    }
+
+    if (subBuf && !wb.subSrc) {
+      const subSrc = ctx.createBufferSource();
+      subSrc.buffer = subBuf;
+      subSrc.loop = true;
+      const subHz = Number(sfxBank.meta["drone-bed-sub"] && sfxBank.meta["drone-bed-sub"].fundamentalHz) || 46.382;
+      const subRate = clampRange(DRONE_SUB_TARGET_HZ / subHz, DRONE_SUB_RATE_MIN, DRONE_SUB_RATE_MAX);
+      subSrc.playbackRate.setValueAtTime(subRate, now);
+
+      const subLP = ctx.createBiquadFilter();
+      subLP.type = "lowpass";
+      subLP.frequency.setValueAtTime(210, now);
+      subLP.Q.setValueAtTime(0.75, now);
+
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(0, now);
+
+      subSrc.connect(subLP);
+      subLP.connect(subGain);
+      subGain.connect(rig.masterGain);
+      subSrc.start(now);
+
+      wb.subSrc = subSrc;
+      wb.subLP = subLP;
+      wb.subGain = subGain;
+      wb.subHz = subHz;
+      wb.subRate = subRate;
+    }
+    return wb;
   }
 
   function initDroneRig(ctx, bus) {
     if (droneRig && droneRig.ctx === ctx) return droneRig;
+    if (droneRig && droneRig.ctx !== ctx) {
+      teardownDroneWavBeds(droneRig);
+    }
     const now = ctx.currentTime || 0;
 
     // 1. Core Bass Bank (2x sawtooth + 1x square) -> bassLP -> bassHP(34Hz) -> droneMaster
@@ -4017,8 +4793,10 @@
       harmLP, harmHP, harmGain,
       lfoOsc, lfoSmooth, lfoBassDepth, lfoHarmDepth,
       droneWetSend,
-      masterGain: droneMaster
+      masterGain: droneMaster,
+      wavBeds: null
     };
+    attachDroneWavBeds(ctx, droneRig);
     return droneRig;
   }
 
@@ -4156,7 +4934,7 @@
     store.lastActivityMs = nowMs;
     if (store.idleDroneTimedOut) {
       store.idleDroneTimedOut = false;
-      if (!store.muted && clamp01(store.volume ?? 0.8) > 0) {
+      if (!store.muted && !store.droneMuted && clamp01(store.volume ?? 0.8) > 0) {
         if (source === "user" && (!audioCtx || audioCtx.state === "suspended")) {
           ensureAudio();
         }
@@ -4190,6 +4968,7 @@
       state: store.state,
       runningTotal: Math.max(0, Number(store.agents && store.agents.running_total) || 0),
       muted: Boolean(store.muted),
+      droneMuted: Boolean(store.droneMuted),
       idleDroneTimedOut: Boolean(store.idleDroneTimedOut),
       resting: Boolean(droneResting),
       lastActivityMs: store.lastActivityMs,
@@ -4202,7 +4981,8 @@
 
   function syncDroneState(stateOverride, agentsOverride) {
     const p = computeDroneProfile(stateOverride, agentsOverride);
-    const mutedOrZero = Boolean(store.muted) || clamp01(store.volume ?? 0.8) <= 0;
+    const droneMuted = Boolean(store.droneMuted);
+    const mutedOrZero = Boolean(store.muted) || droneMuted || clamp01(store.volume ?? 0.8) <= 0;
     const idleTimedOut = Boolean(store.idleDroneTimedOut) && p.state === "IDLE" && p.runningTotal === 0;
     const silenced = mutedOrZero || idleTimedOut;
     const masterGain = getEffectiveMasterGain();
@@ -4210,6 +4990,7 @@
 
     lastDroneSnapshot = {
       active: canRun,
+      droneMuted,
       idleTimedOut,
       resting: droneResting,
       state: p.state,
@@ -4229,7 +5010,13 @@
 
     if (!audioCtx || audioCtx.state !== "running") {
       if (droneRig && silenced && !droneResting) {
-        glideParam(droneRig.masterGain.gain, 0, audioCtx ? (audioCtx.currentTime || 0) : 0, 0.025);
+        const t = audioCtx ? (audioCtx.currentTime || 0) : 0;
+        glideParam(droneRig.masterGain.gain, 0, t, 0.025);
+        if (droneRig.wavBeds) {
+          if (droneRig.wavBeds.midGain) glideParam(droneRig.wavBeds.midGain.gain, 0, t, 0.025);
+          if (droneRig.wavBeds.subGain) glideParam(droneRig.wavBeds.subGain.gain, 0, t, 0.025);
+        }
+        sfxBank.droneWavActive = false;
         droneResting = true;
         lastDroneSnapshot.resting = true;
       }
@@ -4238,10 +5025,16 @@
 
     const now = audioCtx.currentTime || 0;
     if (silenced) {
+      sfxBank.droneWavActive = false;
       if (!droneRig) {
         droneResting = true;
         lastDroneSnapshot.resting = true;
         return lastDroneSnapshot;
+      }
+      if (droneRig.wavBeds) {
+        const wbFade = mutedOrZero ? 0.025 : IDLE_TIMEOUT_FADE_TAU;
+        if (droneRig.wavBeds.midGain) glideParam(droneRig.wavBeds.midGain.gain, 0, now, wbFade);
+        if (droneRig.wavBeds.subGain) glideParam(droneRig.wavBeds.subGain.gain, 0, now, wbFade);
       }
       if (droneResting) {
         return lastDroneSnapshot;
@@ -4333,6 +5126,52 @@
     glideParam(rig.harmGain.gain, p.harmGain, now, tau);
 
     glideParam(rig.masterGain.gain, p.droneGain, now, gainTau);
+
+    // Hybrid WAV drone loop bed augmentation (pitch-locked, viscous envelopes, silence-freeze)
+    const wb = attachDroneWavBeds(audioCtx, rig);
+    let wavMidTarget = 0;
+    let wavSubTarget = 0;
+    let wavMidCutoff = 480;
+    if (p.state === "THINKING") {
+      wavMidCutoff = 480;
+      wavMidTarget = 0.28;
+      wavSubTarget = 0.24;
+    } else if (p.state === "EXECUTING") {
+      wavMidCutoff = 1150;
+      wavMidTarget = 0.34;
+      wavSubTarget = 0.28;
+    } else if (p.state === "SUBAGENT") {
+      wavMidCutoff = 1500;
+      wavMidTarget = 0.35;
+      wavSubTarget = 0.30;
+    } else if (p.state === "COMPLETE") {
+      wavMidCutoff = 380;
+      wavMidTarget = 0.16;
+      wavSubTarget = 0.14;
+    }
+    const envTau = (p.state === "IDLE" || (wavMidTarget === 0 && wavSubTarget === 0)) ? 0.55 : 0.42;
+    if (wb) {
+      const midTargetHz = p.sawHz || DRONE_MID_TARGET_HZ;
+      const subTargetHz = p.sqHz > 65 ? p.sqHz * 0.5 : (p.sqHz || DRONE_SUB_TARGET_HZ);
+      if (wb.midSrc && wb.midLP && wb.midGain) {
+        const midRate = clampRange(midTargetHz / wb.midHz, DRONE_MID_RATE_MIN, DRONE_MID_RATE_MAX);
+        wb.midRate = midRate;
+        glideParam(wb.midSrc.playbackRate, midRate, now, 0.22);
+        glideParam(wb.midLP.frequency, wavMidCutoff, now, envTau);
+        glideParam(wb.midGain.gain, wavMidTarget, now, envTau);
+      }
+      if (wb.subSrc && wb.subLP && wb.subGain) {
+        const subRate = clampRange(subTargetHz / wb.subHz, DRONE_SUB_RATE_MIN, DRONE_SUB_RATE_MAX);
+        wb.subRate = subRate;
+        glideParam(wb.subSrc.playbackRate, subRate, now, 0.22);
+        glideParam(wb.subLP.frequency, 210, now, envTau);
+        glideParam(wb.subGain.gain, wavSubTarget, now, envTau);
+      }
+      sfxBank.droneWavActive = Boolean((wb.midSrc || wb.subSrc) && (wavMidTarget > 0 || wavSubTarget > 0));
+    } else {
+      sfxBank.droneWavActive = false;
+    }
+
     prevSyncedDroneState = p.state;
     return lastDroneSnapshot;
   }
@@ -4537,12 +5376,104 @@
     return car;
   }
 
+  function playSfxSample(ctx, bus, key, opts = {}) {
+    if (!ctx || !bus || typeof ctx.createBufferSource !== "function") return false;
+    const buf = sfxBank.buffers[key];
+    if (!buf) return false;
+    const now = ctx.currentTime || 0;
+    const startAt = typeof opts.startAt === "number" ? opts.startAt : now;
+    const wet = typeof opts.wet === "number" ? opts.wet : 0.14;
+    const gain = typeof opts.gain === "number" ? opts.gain : 0.40;
+    const rate = typeof opts.rate === "number" ? opts.rate : 1.0;
+
+    const v = createSfxVoice(ctx, bus, wet);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, startAt);
+
+    let tail = src;
+    const cleanupNodes = [];
+    if (typeof opts.lowpassHz === "number" && opts.lowpassHz > 0) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(opts.lowpassHz, startAt);
+      lp.Q.setValueAtTime(typeof opts.lowpassQ === "number" ? opts.lowpassQ : 0.707, startAt);
+      tail.connect(lp);
+      tail = lp;
+      cleanupNodes.push(lp);
+    }
+
+    const gNode = ctx.createGain();
+    gNode.gain.setValueAtTime(gain, startAt);
+    tail.connect(gNode);
+    gNode.connect(v.out);
+    cleanupNodes.push(gNode);
+
+    v.bindPrimary(src);
+    const origEnded = src.onended;
+    src.onended = () => {
+      if (typeof origEnded === "function") origEnded();
+      try { src.disconnect(); } catch (_) {}
+      for (let i = 0; i < cleanupNodes.length; i++) {
+        try { cleanupNodes[i].disconnect(); } catch (_) {}
+      }
+    };
+    try {
+      src.start(startAt);
+    } catch (err) {
+      try { src.disconnect(); } catch (_) {}
+      for (let i = 0; i < cleanupNodes.length; i++) {
+        try { cleanupNodes[i].disconnect(); } catch (_) {}
+      }
+      sfxBank.fallbackCount += 1;
+      sfxBank.lastError = `${key}: ${err && err.message ? err.message : err}`;
+      return false;
+    }
+    return true;
+  }
+
+  function jitterRate(span = 0.015) {
+    return 1.0 + (Math.random() * 2 - 1) * span;
+  }
+
   function playUiTick(kind = "tick") {
     if (store.muted || !audioCtx || audioCtx.state !== "running") return;
-    const mode = kind === "latch" ? "latch" : "tick";
+    const isLatchKind = kind === "latch" || kind === "latch_on" || kind === "latch_off" || kind === true || kind === false;
+    const mode = isLatchKind ? "latch" : "tick";
     if (!canTriggerSfx(mode)) return;
     const bus = initAudioBus(audioCtx);
     const now = audioCtx.currentTime;
+
+    let sampleKey = "ui-tick";
+    let sampleGain = 0.36;
+    let sampleWet = 0.10;
+    let sampleRate = jitterRate(0.015);
+    if (kind === "latch_off" || kind === false) {
+      sampleKey = "ui-latch-off";
+      sampleGain = 0.38;
+      sampleWet = 0.16;
+      sampleRate = 1.0;
+    } else if (kind === "latch_on" || kind === "latch" || kind === true) {
+      sampleKey = "ui-latch-on";
+      sampleGain = 0.40;
+      sampleWet = 0.18;
+      sampleRate = 1.0;
+    } else if (kind === "detent" || kind === "tab" || kind === "slider") {
+      sampleKey = "ui-detent";
+      sampleGain = 0.42;
+      sampleWet = 0.18;
+      sampleRate = 1.0;
+    } else if (kind === "press") {
+      sampleKey = "ui-press";
+      sampleGain = 0.44;
+      sampleWet = 0.14;
+      sampleRate = jitterRate(0.015);
+    }
+
+    if (playSfxSample(audioCtx, bus, sampleKey, { gain: sampleGain, wet: sampleWet, rate: sampleRate })) {
+      return;
+    }
+    sfxBank.fallbackCount += 1;
 
     if (mode === "tick") {
       const vTick = createSfxVoice(audioCtx, bus, 0.22);
@@ -4597,6 +5528,10 @@
     const now = audioCtx.currentTime;
 
     if (nextState === "THINKING") {
+      if (playSfxSample(audioCtx, bus, "state-thinking", { gain: 0.44, wet: 0.16, rate: 1.0 })) {
+        return;
+      }
+      sfxBank.fallbackCount += 1;
       const vLow = createSfxVoice(audioCtx, bus, 0.42);
       const lowOsc = triggerDualSaw(audioCtx, vLow.out, now, 0.088, {
         fStart: 146.83,
@@ -4628,7 +5563,11 @@
       return;
     }
 
-    // EXECUTING: detuned dual-saw bass punch + sawtooth FM actuator
+    // EXECUTING: WAV cue or detuned dual-saw bass punch + sawtooth FM actuator fallback
+    if (playSfxSample(audioCtx, bus, "state-executing", { gain: 0.46, wet: 0.14, rate: 1.0 })) {
+      return;
+    }
+    sfxBank.fallbackCount += 1;
     const vPunch = createSfxVoice(audioCtx, bus, 0.14);
     const punchOsc = triggerDualSaw(audioCtx, vPunch.out, now, 0.096, {
       fStart: 73.42,
@@ -4660,6 +5599,10 @@
     const now = audioCtx.currentTime;
 
     if (!isTransition) {
+      if (playSfxSample(audioCtx, bus, "ui-tick", { gain: 0.24, wet: 0.18, rate: 1.08 })) {
+        return;
+      }
+      sfxBank.fallbackCount += 1;
       const vPkt = createSfxVoice(audioCtx, bus, 0.24);
       const pktOsc = triggerDualSaw(audioCtx, vPkt.out, now, 0.018, {
         fStart: 587.33,
@@ -4676,7 +5619,11 @@
       return;
     }
 
-    // Subagent handoff link: 3 sequential dual-saw chips converging on E5
+    // Subagent handoff link: WAV cue with spacious wet send or 3-chip fallback
+    if (playSfxSample(audioCtx, bus, "state-subagent", { gain: 0.42, wet: 0.18, rate: 1.0 })) {
+      return;
+    }
+    sfxBank.fallbackCount += 1;
     const vLink = createSfxVoice(audioCtx, bus, 0.48);
     triggerDualSaw(audioCtx, vLink.out, now + 0.000, 0.036, {
       fStart: 293.66,
@@ -4821,10 +5768,22 @@
     };
   }
 
-  function auditionAll() {
+  let auditionTimers = [];
+
+  function cancelAudition() {
+    for (let i = 0; i < auditionTimers.length; i++) {
+      clearTimeout(auditionTimers[i]);
+    }
+    auditionTimers = [];
+  }
+
+  async function auditionAll() {
+    cancelAudition();
     if (store.muted) return false;
     const ctx = ensureAudio();
     if (!ctx || ctx.state !== "running") return false;
+    await waitForSfxBank(ctx, 1500);
+    if (store.muted) return false;
     const cues = [
       [0,    () => playUiTick("tick")],
       [210,  () => playStateCue("THINKING")],
@@ -4836,7 +5795,7 @@
     for (let i = 0; i < cues.length; i++) {
       const [delayMs, fn] = cues[i];
       if (delayMs === 0) fn();
-      else setTimeout(fn, delayMs);
+      else auditionTimers.push(setTimeout(fn, delayMs));
     }
     return true;
   }
@@ -4870,6 +5829,9 @@
     playCompleteChime,
     setVolume: setSfxVolume,
     getVolume: () => clamp01(store.volume ?? 0.8),
+    setDroneMuted,
+    toggleDroneMute,
+    isDroneMuted: () => Boolean(store.droneMuted),
     syncDrone: syncDroneState,
     getDroneState,
     getLifecycleState,
@@ -4887,7 +5849,8 @@
       return getLifecycleState();
     },
     getStats,
-    auditionAll
+    auditionAll,
+    cancelAudition
   };
 
   function updateMuteUI() {
@@ -4898,6 +5861,13 @@
     }
     try { localStorage.setItem("kestrel_hype_muted", store.muted ? "1" : "0"); }
     catch (_) {}
+    if (typeof elBtnDroneMute !== "undefined" && elBtnDroneMute) {
+      elBtnDroneMute.textContent = store.droneMuted ? "[D] DRN OFF" : "[D] DRN ON";
+      elBtnDroneMute.classList.toggle("muted", Boolean(store.droneMuted));
+      elBtnDroneMute.classList.toggle("active", !store.droneMuted && !store.muted);
+      elBtnDroneMute.setAttribute("aria-pressed", store.droneMuted ? "true" : "false");
+    }
+    try { localStorage.setItem("kestrel_hype_drone_muted", store.droneMuted ? "1" : "0"); } catch (_) {}
     const vol01 = clamp01(store.volume ?? 0.8);
     const volPct = Math.round(vol01 * 100);
     const displayPct = store.muted ? 0 : volPct;
@@ -4928,6 +5898,7 @@
     updateMuteUI();
     if (typeof wakeHudLoop === "function") wakeHudLoop();
     if (store.muted) {
+      cancelAudition();
       if (sfxBus && audioCtx) {
         glideParam(sfxBus.masterOut.gain, 0, audioCtx.currentTime || 0, 0.022);
       }
@@ -4955,6 +5926,39 @@
         }
       }).catch(() => {});
     }
+  }
+
+  function setDroneMuted(nextMuted) {
+    store.droneMuted = Boolean(nextMuted);
+    if (!store.droneMuted) {
+      store.idleDroneTimedOut = false;
+      store.lastActivityMs = Date.now();
+    }
+    updateMuteUI();
+    if (typeof wakeHudLoop === "function") wakeHudLoop();
+    if (store.droneMuted || store.muted) {
+      syncDroneState();
+      return store.droneMuted;
+    }
+    const ctx = ensureAudio();
+    if (!ctx) {
+      syncDroneState();
+      return store.droneMuted;
+    }
+    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+      ctx.resume().then(() => {
+        if (!store.muted && !store.droneMuted && audioCtx && audioCtx.state === "running") {
+          syncDroneState();
+        }
+      }).catch(() => {});
+    } else {
+      syncDroneState();
+    }
+    return store.droneMuted;
+  }
+
+  function toggleDroneMute() {
+    return setDroneMuted(!store.droneMuted);
   }
 
   // Unlock AudioContext cleanly on first user gesture
@@ -5044,7 +6048,7 @@
     if ((st === "THINKING" || st === "EXECUTING") && ageMs !== null && ageMs >= 90000) {
       return "stalled";
     }
-    if (events > 0 && ageMs !== null && ageMs < 120000) {
+    if (events > 0 && ageMs !== null && ageMs < LIVE_FRESH_MS) {
       return "live";
     }
     if (events === 0 && ageMs !== null && ageMs >= 300000) {
@@ -5066,13 +6070,13 @@
       if ((aSt === "THINKING" || aSt === "EXECUTING") && aAge !== null && aAge >= 90000) {
         return true;
       }
-      if (aSt === "SUBAGENT" && aAge !== null && aAge >= (runningTotal === 0 ? 90000 : 120000)) {
+      if (aSt === "SUBAGENT" && aAge !== null && aAge >= (runningTotal === 0 ? 90000 : LIVE_FRESH_MS)) {
         return true;
       }
     }
     if (store.state === "SUBAGENT") {
       const evAge = store.lastEventTs === null ? Infinity : (nowMs - store.lastEventTs);
-      if (evAge >= (runningTotal === 0 ? 90000 : 120000)) {
+      if (evAge >= (runningTotal === 0 ? 90000 : LIVE_FRESH_MS)) {
         return true;
       }
     }
@@ -5285,8 +6289,8 @@
       metaLine.append(t, s, toolTag);
 
       const m = document.createElement("span");
-      m.className = "log-msg";
-      m.textContent = e.task || "—";
+      m.className = "log-msg" + (e.redacted && !e.task ? " is-redacted" : "");
+      m.textContent = e.redacted && !e.task ? "snippets hidden on remote" : (e.task || "—");
 
       mainCol.append(metaLine, m);
 
@@ -5400,9 +6404,17 @@
       ? String(raw.state).toUpperCase()
       : "IDLE";
     const tool = typeof raw.tool === "string" && raw.tool.trim() ? raw.tool.trim() : "cli";
-    const task = typeof raw.task === "string" && raw.task.trim()
-      ? raw.task.trim()
-      : STATE_LABELS[state];
+    const isRedacted = Boolean(raw.redacted);
+    if (typeof raw.redacted === "boolean") {
+      store.redacted = raw.redacted;
+      if (raw.redacted) store.isRemotePrefsActive = true;
+      renderSnippetToggle();
+    }
+    const task = isRedacted && !(typeof raw.task === "string" && raw.task.trim())
+      ? "snippets hidden on remote"
+      : (typeof raw.task === "string" && raw.task.trim()
+        ? raw.task.trim()
+        : STATE_LABELS[state]);
     const tokens = Number.isFinite(Number(raw.tokens)) && Number(raw.tokens) > 0
       ? Math.round(Number(raw.tokens))
       : 0;
@@ -5651,7 +6663,7 @@
     const sseOnline = store.sseMode === "LIVE";
     const active = getActiveChat();
     const freshness = sseOnline
-      ? (active ? classifyChatFreshness(active, nowMs, true) : (store.lastEventTs !== null && (nowMs - store.lastEventTs) < 120000 ? "live" : "stale"))
+      ? (active ? classifyChatFreshness(active, nowMs, true) : (store.lastEventTs !== null && (nowMs - store.lastEventTs) < LIVE_FRESH_MS ? "live" : "stale"))
       : "offline";
 
     elChatLinkWrap.dataset.mode = isPinned ? "pinned" : "auto";
@@ -5858,7 +6870,9 @@
         btn.setAttribute("aria-selected", selected ? "true" : "false");
         btn.dataset.chatId = cid;
         btn.dataset.freshness = freshness;
-        btn.title = typeof c.task === "string" && c.task ? c.task : String(c.title || cid);
+        btn.title = c.redacted && !c.task
+          ? "snippets hidden on remote"
+          : (typeof c.task === "string" && c.task ? c.task : String(c.title || cid));
 
         const check = document.createElement("span");
         check.className = "chat-dd-check";
@@ -5905,26 +6919,23 @@
     }
   }
 
-  const TIER_KEYS = ["CARBON", "NEON", "HELIUM", "HYDROGEN", "FLASH", "OTHER"];
-  const TIER_SHORT = { CARBON: "C", NEON: "N", HELIUM: "H", HYDROGEN: "Y", FLASH: "F", OTHER: "O" };
-
   function tierToIndex(tierRaw) {
     const t = String(tierRaw || "OTHER").toUpperCase();
     const idx = TIER_KEYS.indexOf(t);
-    return idx >= 0 ? idx : 5;
+    return idx >= 0 ? idx : TIER_FALLBACK_IDX;
   }
 
   function getTierRgb(idx, pal) {
     const p = pal || activeThemePalette;
     const t = p && p.tierRgb;
-    return (t && t[idx]) || (t && t[5]) || (p && p.idle) || [164, 174, 190];
+    return (t && t[idx]) || (t && t[TIER_FALLBACK_IDX]) || (p && p.idle) || [164, 174, 190];
   }
 
   let lastAgentsSig = "";
 
   function ingestAgents(rawAgents, fallbackState) {
     const prevRunning = Math.max(0, Number(store.agents && store.agents.running_total) || 0);
-    const tc = { CARBON: 0, NEON: 0, HELIUM: 0, HYDROGEN: 0, FLASH: 0, OTHER: 0 };
+    const tc = Object.fromEntries(TIER_KEYS.map((k) => [k, 0]));
     if (rawAgents && typeof rawAgents === "object") {
       const unitsRaw = Array.isArray(rawAgents.units) ? rawAgents.units : [];
       const units = [];
@@ -6070,7 +7081,7 @@
       const slot = agentLaneEls[i];
       if (!slot) continue;
       if (hasOverflow && i === AGENT_LANE_COUNT - 1) {
-        let bestTierIdx = 5;
+        let bestTierIdx = TIER_FALLBACK_IDX;
         for (let j = directLimit; j < units.length; j++) {
           if (units[j].tierIdx < bestTierIdx) bestTierIdx = units[j].tierIdx;
         }
@@ -6102,8 +7113,54 @@
     }
   }
 
+  function renderSnippetToggle() {
+    const btn = $("btnSnippetToggle");
+    if (!btn) return;
+    const showBtn = store.redacted || store.isRemotePrefsActive;
+    btn.hidden = !showBtn;
+    btn.textContent = store.redacted ? "SHOW SNIPPETS" : "HIDE SNIPPETS";
+  }
+
+  function setPairOverlayVisible(visible) {
+    const el = $("pairOverlay");
+    if (el) el.hidden = !visible;
+  }
+
+  async function toggleSnippetsPref() {
+    const nextShow = Boolean(store.redacted);
+    try {
+      const res = await fetch("/api/prefs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ show_snippets: nextShow }),
+      });
+      if (res.status === 401) {
+        setPairOverlayVisible(true);
+        return;
+      }
+      if (!res.ok) return;
+      store.isRemotePrefsActive = true;
+      store.redacted = !nextShow;
+      renderSnippetToggle();
+      fetchChatsRoster();
+      if (eventSource) {
+        try { eventSource.close(); } catch (_) {}
+        eventSource = null;
+      }
+      connectSSE();
+    } catch (_) {}
+  }
+
   function applySnapshot(snap) {
     if (!snap || typeof snap !== "object") return;
+    setPairOverlayVisible(false);
+    if (typeof snap.redacted === "boolean") {
+      store.redacted = snap.redacted;
+      if (snap.redacted) store.isRemotePrefsActive = true;
+    } else if (!store.isRemotePrefsActive) {
+      store.redacted = false;
+    }
+    renderSnippetToggle();
     if (typeof snap.ui_version === "string" && snap.ui_version.trim()) {
       const nextVer = snap.ui_version.trim();
       if (!store.uiVersion) {
@@ -6193,8 +7250,19 @@
     setChatDdStatus("SYNCING...");
     try {
       const res = await fetch("/chats", { cache: "no-store" });
+      if (res.status === 401) {
+        setPairOverlayVisible(true);
+        setChatDdStatus("PAIR REQUIRED", true);
+        return;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setPairOverlayVisible(false);
       const data = await res.json();
+      if (typeof data.redacted === "boolean") {
+        store.redacted = data.redacted;
+        if (data.redacted) store.isRemotePrefsActive = true;
+        renderSnippetToggle();
+      }
       if (data.pin) store.pin = normalizePin(data.pin);
       if (Array.isArray(data.chats)) store.chats = data.chats;
       if (data.agents && typeof data.agents === "object" && !store.demoAgentsActive) {
@@ -6211,7 +7279,7 @@
       }
       setChatDdStatus(`ROSTER ${store.chats.length}`);
     } catch (err) {
-      console.warn("kestrel-hype GET /chats failed:", err);
+      console.warn("project-kestrel GET /chats failed:", err);
       setChatDdStatus("ROSTER ERR", true);
     }
   }
@@ -6240,7 +7308,7 @@
       setChatDdStatus(store.pin.mode === "pinned" ? "PINNED" : "AUTO LIVE");
       setDropdownOpen(false);
     } catch (err) {
-      console.warn("kestrel-hype POST /pin failed:", err);
+      console.warn("project-kestrel POST /pin failed:", err);
       setChatDdStatus("PIN FAILED", true);
     }
   }
@@ -6323,10 +7391,38 @@
       } catch (_) {}
     });
 
+    eventSource.addEventListener("alert", (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        window.dispatchEvent(new CustomEvent("kestrel:alert", { detail: data }));
+      } catch (_) {}
+    });
+
     eventSource.onerror = () => {
       setSseBadge("RETRY", "RECONNECTING");
+      fetch("/chats", { cache: "no-store" })
+        .then((res) => {
+          if (res.status === 401) {
+            setSseBadge("LOCAL", "PAIR REQUIRED");
+            setPairOverlayVisible(true);
+            if (eventSource) {
+              try { eventSource.close(); } catch (_) {}
+              eventSource = null;
+            }
+          }
+        })
+        .catch(() => {});
     };
   }
+
+  const elBtnSnippetToggle = $("btnSnippetToggle");
+  if (elBtnSnippetToggle) elBtnSnippetToggle.addEventListener("click", toggleSnippetsPref);
+  const elBtnPairRetry = $("btnPairRetry");
+  if (elBtnPairRetry) elBtnPairRetry.addEventListener("click", () => {
+    setPairOverlayVisible(false);
+    connectSSE();
+    fetchChatsRoster();
+  });
 
   // ---------------------------------------------------------------------------
   // Controls & Hotkeys (1, 2, 3, 4, L, M, R)
@@ -6354,8 +7450,9 @@
     });
   }
 
-  if (elBtnTheme) elBtnTheme.addEventListener("click", () => { cycleTheme(); playUiTick(); });
+  if (elBtnTheme) elBtnTheme.addEventListener("click", () => { cycleTheme(); playUiTick("press"); });
   elBtnMute.addEventListener("click", toggleMute);
+  if (elBtnDroneMute) elBtnDroneMute.addEventListener("click", toggleDroneMute);
   if (elSfxVolume) {
     elSfxVolume.addEventListener("input", (e) => {
       setSfxVolume(Number(e.target.value) / 100, { fromInput: true });
@@ -6365,18 +7462,18 @@
 
   elBtnChatLink.addEventListener("click", (e) => {
     e.stopPropagation();
-    playUiTick("tick");
+    playUiTick("detent");
     setDropdownOpen(!store.dropdownOpen);
   });
 
   elBtnChatAuto.addEventListener("click", () => {
-    playUiTick("latch");
+    playUiTick("latch_on");
     postPin({ mode: "auto" });
   });
 
   elBtnChatRefresh.addEventListener("click", (e) => {
     e.stopPropagation();
-    playUiTick("tick");
+    playUiTick("press");
     fetchChatsRoster();
   });
 
@@ -6434,7 +7531,7 @@
     }
 
     const key = e.key.toLowerCase();
-    if (_inLabDeck && key !== "t" && key !== "m") return;
+    if (_inLabDeck && key !== "t" && key !== "m" && key !== "d") return;
     if (key === "l") {
       e.preventDefault();
       store.demoAgentsActive = false;
@@ -6454,6 +7551,8 @@
       triggerDemoState("SUBAGENT");
     } else if (key === "m") {
       toggleMute();
+    } else if (key === "d" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      toggleDroneMute();
     } else if (key === "r") {
       resetCounters();
     }
@@ -6504,7 +7603,7 @@
   const GLOW_SIZE = 64;
   const BALL_SPRITE_SIZE = 32;
   const glowSprites = { idle: null, think: null, exec: null, sub: null, done: null };
-  const tierSprites = [null, null, null, null, null, null];
+  const tierSprites = new Array(TIER_KEYS.length).fill(null);
 
   function makeRadialSprite(rgb, size = GLOW_SIZE, coreAlpha = 0.62) {
     const off = document.createElement("canvas");
@@ -6528,7 +7627,7 @@
       glowSprites.exec = null;
       glowSprites.sub = null;
       glowSprites.done = null;
-      for (let i = 0; i < 6; i++) tierSprites[i] = null;
+      for (let i = 0; i < TIER_KEYS.length; i++) tierSprites[i] = null;
       return;
     }
     glowSprites.idle = makeRadialSprite(pal.idle);
@@ -6536,7 +7635,7 @@
     glowSprites.exec = makeRadialSprite(pal.exec);
     glowSprites.sub = makeRadialSprite(pal.sub || pal.think);
     glowSprites.done = makeRadialSprite(pal.done);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < TIER_KEYS.length; i++) {
       tierSprites[i] = makeRadialSprite(getTierRgb(i, pal), BALL_SPRITE_SIZE, 0.85);
     }
   }
@@ -6607,17 +7706,26 @@
   }
 
   function resizeCanvas() {
-    const rect = canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.floor(rect.width));
-    const h = Math.max(1, Math.floor(rect.height));
+    const w = Math.max(1, Math.floor(canvas.clientWidth || canvas.offsetWidth || canvas.getBoundingClientRect().width));
+    const h = Math.max(1, Math.floor(canvas.clientHeight || canvas.offsetHeight || canvas.getBoundingClientRect().height));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    anim.width = w;
-    anim.height = h;
-    anim.dpr = dpr;
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    invalidateCanvasCaches();
+    const bw = Math.max(1, Math.floor(w * dpr));
+    const bh = Math.max(1, Math.floor(h * dpr));
+    if (
+      anim.width !== w ||
+      anim.height !== h ||
+      anim.dpr !== dpr ||
+      canvas.width !== bw ||
+      canvas.height !== bh
+    ) {
+      anim.width = w;
+      anim.height = h;
+      anim.dpr = dpr;
+      canvas.width = bw;
+      canvas.height = bh;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      invalidateCanvasCaches();
+    }
     drawFrame(0);
     if (typeof wakeHudLoop === "function") wakeHudLoop();
   }
@@ -7554,10 +8662,10 @@
   let panelRectCount = 0;
 
   // Cached zero-alloc palette fill strings
-  const ridgeFill      = ["", "", "", "", "", ""];
-  const driftFill      = ["", "", "", "", "", ""];
-  const underPanelFill = ["", "", "", "", "", ""];
-  const underDriftFill = ["", "", "", "", "", ""];
+  const ridgeFill      = new Array(TIER_KEYS.length).fill("");
+  const driftFill      = new Array(TIER_KEYS.length).fill("");
+  const underPanelFill = new Array(TIER_KEYS.length).fill("");
+  const underDriftFill = new Array(TIER_KEYS.length).fill("");
 
   // Eigenmodes derived from hrtz PRESETS
   const CHLADNI_MODES = {
@@ -7634,7 +8742,7 @@
     execToggle: 0,
     isSubagent: false,
     lastFrameMs: 0,
-    tierCounts: new Int32Array(6),
+    tierCounts: new Int32Array(TIER_KEYS.length),
     rngState: 0x4b535452,
     recircIdx: 0
   };
@@ -7651,7 +8759,7 @@
     const hiR = 0.6 * th[0] + 0.4 * tx[0];
     const hiG = 0.6 * th[1] + 0.4 * tx[1];
     const hiB = 0.6 * th[2] + 0.4 * tx[2];
-    for (let t = 0; t < 6; t++) {
+    for (let t = 0; t < TIER_KEYS.length; t++) {
       const rgb = getTierRgb(t, p);
       let or = rgb[0], og = rgb[1], ob = rgb[2];
       let ur = or, ug = og, ub = ob;
@@ -7698,8 +8806,8 @@
 
     const tc = ag.tier_counts;
     let sum = 0;
-    const raw = [0, 0, 0, 0, 0, 0];
-    for (let t = 0; t < 6; t++) {
+    const raw = new Array(TIER_KEYS.length).fill(0);
+    for (let t = 0; t < TIER_KEYS.length; t++) {
       const v = Math.max(0, Number(tc[TIER_KEYS[t]]) || 0);
       raw[t] = v;
       sum += v;
@@ -8180,9 +9288,13 @@
 
   function measureMachineLayout() {
     if (!elStageGrid || !elMachineCanvas || !mctx) return;
-    const stageRect = elStageGrid.getBoundingClientRect();
-    const w = Math.max(1, Math.floor(stageRect.width));
-    const h = Math.max(1, Math.floor(stageRect.height));
+    let stageRect = null;
+    const getStageRect = () => {
+      if (!stageRect) stageRect = elStageGrid.getBoundingClientRect();
+      return stageRect;
+    };
+    const w = Math.max(1, Math.floor(elStageGrid.clientWidth || elStageGrid.offsetWidth || getStageRect().width));
+    const h = Math.max(1, Math.floor(elStageGrid.clientHeight || elStageGrid.offsetHeight || getStageRect().height));
     if (w < 60 || h < 60) {
       mLayout.valid = false;
       return;
@@ -8201,44 +9313,99 @@
     mLayout.oy = 0.5 * (h - mLayout.plateScale);
 
     if (elTelemetryCol) {
-      mLayout.telemetryH = Math.round(elTelemetryCol.getBoundingClientRect().height);
+      mLayout.telemetryH = Math.round(elTelemetryCol.offsetHeight || elTelemetryCol.clientHeight || elTelemetryCol.getBoundingClientRect().height);
     } else {
       mLayout.telemetryH = h;
     }
 
     // Cache visible telemetry panel rects (max 5 + optional canvas-frame = 6 total in Float32Array(24))
     let rc = 0;
-    if (elTelemetryCol) {
-      const colRect = elTelemetryCol.getBoundingClientRect();
-      const panels = elTelemetryCol.querySelectorAll(":scope > .panel");
-      for (let i = 0; i < panels.length && rc < 6; i++) {
-        const p = panels[i];
-        if (p.offsetParent === null) continue;
-        const r = p.getBoundingClientRect();
-        if (r.width < 4 || r.height < 4) continue;
-        const left = Math.max(r.left, colRect.left);
-        const top = Math.max(r.top, colRect.top);
-        const right = Math.min(r.right, colRect.right);
-        const bottom = Math.min(r.bottom, colRect.bottom);
-        if (right <= left || bottom <= top) continue;
-        const b = rc * 4;
-        panelRects[b]     = left - stageRect.left;
-        panelRects[b + 1] = top - stageRect.top;
-        panelRects[b + 2] = right - stageRect.left;
-        panelRects[b + 3] = bottom - stageRect.top;
-        rc++;
+    if (document.body.dataset.deck !== "lab") {
+      if (elTelemetryCol) {
+        let colLeft;
+        let colTop;
+        let colRight;
+        let colBottom;
+        if (elTelemetryCol.offsetParent === elStageGrid) {
+          colLeft = elTelemetryCol.offsetLeft;
+          colTop = elTelemetryCol.offsetTop;
+          colRight = colLeft + elTelemetryCol.offsetWidth;
+          colBottom = colTop + elTelemetryCol.offsetHeight;
+        } else {
+          const sr = getStageRect();
+          const colRect = elTelemetryCol.getBoundingClientRect();
+          colLeft = colRect.left - sr.left;
+          colTop = colRect.top - sr.top;
+          colRight = colRect.right - sr.left;
+          colBottom = colRect.bottom - sr.top;
+        }
+        const panels = elTelemetryCol.querySelectorAll(":scope > .panel");
+        for (let i = 0; i < panels.length && rc < 6; i++) {
+          const p = panels[i];
+          if (p.offsetParent === null) continue;
+          let pLeft;
+          let pTop;
+          let pW;
+          let pH;
+          if (p.offsetParent === elTelemetryCol) {
+            pLeft = colLeft + p.offsetLeft - elTelemetryCol.scrollLeft;
+            pTop = colTop + p.offsetTop - elTelemetryCol.scrollTop;
+            pW = p.offsetWidth;
+            pH = p.offsetHeight;
+          } else if (p.offsetParent === elStageGrid) {
+            pLeft = p.offsetLeft;
+            pTop = p.offsetTop;
+            pW = p.offsetWidth;
+            pH = p.offsetHeight;
+          } else {
+            const sr = getStageRect();
+            const r = p.getBoundingClientRect();
+            pLeft = r.left - sr.left;
+            pTop = r.top - sr.top;
+            pW = r.width;
+            pH = r.height;
+          }
+          if (pW < 4 || pH < 4) continue;
+          const left = Math.max(pLeft, colLeft);
+          const top = Math.max(pTop, colTop);
+          const right = Math.min(pLeft + pW, colRight);
+          const bottom = Math.min(pTop + pH, colBottom);
+          if (right <= left || bottom <= top) continue;
+          const b = rc * 4;
+          panelRects[b]     = left;
+          panelRects[b + 1] = top;
+          panelRects[b + 2] = right;
+          panelRects[b + 3] = bottom;
+          rc++;
+        }
       }
-    }
-    const cf = elStageGrid.querySelector(".canvas-frame");
-    if (cf && cf.offsetParent !== null && rc < 6) {
-      const r = cf.getBoundingClientRect();
-      if (r.width >= 4 && r.height >= 4) {
-        const b = rc * 4;
-        panelRects[b]     = r.left - stageRect.left;
-        panelRects[b + 1] = r.top - stageRect.top;
-        panelRects[b + 2] = r.right - stageRect.left;
-        panelRects[b + 3] = r.bottom - stageRect.top;
-        rc++;
+      const cf = elStageGrid.querySelector(".canvas-frame");
+      if (cf && cf.offsetParent !== null && rc < 6) {
+        let cfLeft;
+        let cfTop;
+        let cfRight;
+        let cfBottom;
+        if (cf.offsetParent === elStageGrid) {
+          cfLeft = cf.offsetLeft;
+          cfTop = cf.offsetTop;
+          cfRight = cfLeft + cf.offsetWidth;
+          cfBottom = cfTop + cf.offsetHeight;
+        } else {
+          const sr = getStageRect();
+          const r = cf.getBoundingClientRect();
+          cfLeft = r.left - sr.left;
+          cfTop = r.top - sr.top;
+          cfRight = r.right - sr.left;
+          cfBottom = r.bottom - sr.top;
+        }
+        if (cfRight - cfLeft >= 4 && cfBottom - cfTop >= 4) {
+          const b = rc * 4;
+          panelRects[b]     = cfLeft;
+          panelRects[b + 1] = cfTop;
+          panelRects[b + 2] = cfRight;
+          panelRects[b + 3] = cfBottom;
+          rc++;
+        }
       }
     }
     panelRectCount = rc;
@@ -8362,7 +9529,6 @@
     if (document.body.dataset.deck === "lab") return;
     resizeCanvas();
     measureMachineLayout();
-    drawFrame(0);
     wakeHudLoop();
   };
 
@@ -8489,12 +9655,16 @@
   if (window.location.protocol !== "file:") {
     fetchChatsRoster();
   }
+  if (window.isSecureContext && "serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
 })();
 </script>
   <!-- Trajectory Detail Modal -->
   <dialog class="fui-dialog" id="trajectoryModal" aria-labelledby="trajTitle">
     <div class="dlg-head">
       <div class="dlg-title-wrap">
+        <span class="jp-title">航跡波形</span>
         <span class="dlg-title" id="trajTitle">FLIGHT TRAJECTORY</span>
       </div>
       <div class="dlg-actions">
@@ -8506,32 +9676,11 @@
     </div>
   </dialog>
 
-  <!-- Bay-05 Kinetic Toy Easter Egg Modal -->
-  <dialog class="fui-dialog is-toy-modal" id="toyBayModal" aria-labelledby="toyBayTitle">
-    <div class="dlg-head">
-      <div class="dlg-title-wrap">
-        <span class="dlg-title" id="toyBayTitle">&#9672; BAY-05 // KINETIC TOY</span>
-        <span class="tl-badge is-warn" id="toyFeedBadge">BUNDLED</span>
-      </div>
-      <div class="dlg-actions">
-        <button type="button" class="tl-btn" id="toySyncBtn">SYNC FEED</button>
-        <a class="tl-btn" href="https://www.sundogsyndicate.com" target="_blank" rel="noopener">SUNDOGSYNDICATE.COM</a>
-        <button type="button" class="tl-btn" data-close-dialog="toyBayModal">CLOSE [ESC]</button>
-      </div>
-    </div>
-    <div class="dlg-toy-bar">
-      <div class="dlg-toy-list" id="toyBayList">
-        <span class="tl-meta">LOADING TOYS...</span>
-      </div>
-      <span class="tl-meta">CLOSING UNLOADS WEBGL &amp; WEBAUDIO</span>
-    </div>
-    <iframe id="toyBayFrame" class="toy-bay-frame" sandbox="allow-scripts allow-same-origin" title="Bay-05 Kinetic Toy" src="about:blank"></iframe>
-  </dialog>
-
   <!-- Credits & AI Disclosure Modal -->
   <dialog class="fui-dialog is-credits-modal" id="creditsDisclosureModal" aria-labelledby="creditsModalTitle">
     <div class="dlg-head">
       <div class="dlg-title-wrap">
+        <span class="jp-title">謝辞・開示</span>
         <span class="dlg-title" id="creditsModalTitle">CREDITS &amp; AI DISCLOSURE</span>
       </div>
       <div class="dlg-actions">
@@ -8545,7 +9694,7 @@
       </section>
       <section class="credits-section">
         <h3>02 // BASE UI INGREDIENTS &amp; THEME CREDITS</h3>
-        <p>Special thanks to <strong>Evangelion UI</strong> (<a href="https://www.ff.bio/ui/evangelion" target="_blank" rel="noopener">https://www.ff.bio/ui/evangelion</a>, MIT) for the tactical NERV/MAGI FUI geometry, <code>0px</code> hairline architecture, and multi-theme foundation, and to <strong>Hype UI / HYPE Framework</strong> (<a href="https://hypeframework.org" target="_blank" rel="noopener">https://hypeframework.org</a>) for the kinetic mathematical field vocabulary fused with Sun Dog Helios.</p>
+        <p>Special thanks to <strong>Evangelion UI</strong> (<a href="https://www.ff.bio/ui/evangelion" target="_blank" rel="noopener">https://www.ff.bio/ui/evangelion</a>, MIT) for the tactical NERV/MAGI FUI geometry, <code>0px</code> hairline architecture, and multi-theme foundation, to <strong>Hype UI / HYPE Framework</strong> (<a href="https://hypeframework.org" target="_blank" rel="noopener">https://hypeframework.org</a>) for the kinetic mathematical field vocabulary fused with Sun Dog Helios, and to <strong>antialgorithm</strong> (<a href="https://github.com/mankidev/antialgorithm" target="_blank" rel="noopener">https://github.com/mankidev/antialgorithm</a>, MIT &copy; 2026 mankidev) for the algorithmic craft philosophy.</p>
       </section>
       <section class="credits-section">
         <h3>03 // AI DISCLOSURE</h3>
@@ -8555,5 +9704,16 @@
   </dialog>
 
 <script defer src="/token-lab-ui.js"></script>
+  <div class="pair-overlay" id="pairOverlay" hidden role="dialog" aria-modal="true" aria-labelledby="pairOverlayTitle">
+    <div class="pair-card">
+      <h2 id="pairOverlayTitle">DEVICE PAIRING REQUIRED</h2>
+      <p>Remote access to Project Kestrel requires a paired session. On the host machine, run:</p>
+      <code>python3 app/kestrel.py pair</code>
+      <p>Open the printed <code>/pair?token=&hellip;</code> link on this device to authenticate and return here.</p>
+      <div class="pair-card-actions">
+        <button type="button" class="fui-btn" id="btnPairRetry">RETRY CONNECTION</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

@@ -18,7 +18,10 @@ SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from security import read_existing_token  # noqa: E402
 from token_lab_engine import TokenLabEngine  # noqa: E402
+
+RUN_DIR = pathlib.Path(os.environ.get("KESTREL_RUN_DIR", "").strip() or (SCRIPT_DIR / ".run")).expanduser()
 
 
 def _now_iso() -> str:
@@ -116,11 +119,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     machine = engine.host_name
     interval = max(5.0, float(args.interval))
+    auth_token = (args.token or "").strip() or read_existing_token(RUN_DIR)
 
     while True:
         payload = build_push_payload(engine, machine)
         try:
-            res = post_push(args.server, payload, token=args.token)
+            res = post_push(args.server, payload, token=auth_token)
             print(
                 f"[push_client] ok machine={machine} convs={payload['usage'].get('total_conversations', 0)} "
                 f"resp={res.get('status', 'ok')}",

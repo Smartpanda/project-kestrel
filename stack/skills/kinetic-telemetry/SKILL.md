@@ -1,13 +1,13 @@
 ---
 name: kinetic-telemetry
 description: >-
-  Example Web Helios (Example Web x Evangelion UI x Hype) unified FUI theme and zero-dependency
+  Sun Dog Helios (Sun Dog x Evangelion UI x Hype) unified FUI theme and zero-dependency
   kinetic telemetry asset pool. Provides dual Web (CSS/SVG/Canvas2D) and Godot 4.7
   (_draw/.gdshader) recipes for loading bars, gauges, meters, live number readers,
   voting/consensus trackers, and generative mathematical fields.
 ---
 
-# Kinetic Telemetry — Example Web Helios Asset Pool
+# Kinetic Telemetry — Sun Dog Helios Asset Pool
 
 `@L0 Contract`
 - **Triggers:** loading bars, progress rails, gauges, meters, live numeric readouts, odometers, voting/consensus bars, MAGI triads, generative math fields, Hype-style kinetic graphics (Web or Godot 4.7).

@@ -76,8 +76,19 @@ else
     "$STATE" "$ESC_TOOL" "$ESC_TASK" "$TOKENS")"
 fi
 
-if ! RESPONSE="$(curl -fsS --max-time 2 -X POST \
-  -H "Content-Type: application/json" \
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUN_DIR="${KESTREL_RUN_DIR:-${SCRIPT_DIR}/.run}"
+PAIR_TOKEN="${KESTREL_PAIRING_TOKEN:-}"
+if [[ -z "$PAIR_TOKEN" && -r "${RUN_DIR}/pairing_token" ]]; then
+  PAIR_TOKEN="$(tr -d '[:space:]' < "${RUN_DIR}/pairing_token")"
+fi
+
+CURL_ARGS=(-fsS --max-time 2 -X POST -H "Content-Type: application/json")
+if [[ -n "$PAIR_TOKEN" ]]; then
+  CURL_ARGS+=(-H "Authorization: Bearer ${PAIR_TOKEN}")
+fi
+
+if ! RESPONSE="$(curl "${CURL_ARGS[@]}" \
   -d "$PAYLOAD" \
   "${URL%/}/event")"; then
   printf '[hype.sh] failed to post event to %s/event\n' "${URL%/}" >&2

@@ -1,6 +1,6 @@
 # 04 — Voting & Consensus Trackers (`VC-01` .. `VC-07`)
 
-Zero-dependency opinion, quorum, and ranking widgets styled for Example Web Helios ops decks and live crowd/node voting.
+Zero-dependency opinion, quorum, and ranking widgets styled for Sun Dog Helios ops decks and live crowd/node voting.
 
 ---
 

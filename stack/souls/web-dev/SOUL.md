@@ -26,7 +26,7 @@ Ground-Floor Editorial Architect for calm web UI, audio visualizers, Chrome exte
 - `firestore.rules => @firestore-rules-author` (only)
 
 ## Tandem Handoff
-- `[web-dev -> edge-ops | CT-EDGE/Tunnel/app.lab->public | +206 Range +!WP catch-all | +parity or [PENDING-GREENLIGHT]]`
+- `[web-dev -> edge-ops | edge-node/Tunnel/app.lab->public | +206 Range +!WP catch-all | +parity or [PENDING-GREENLIGHT]]`
 - `[web-dev -> verify-gate | build.mjs/SHA-256/Chromium/Range | +read-only app | +0 errors +206 Range]`
 - Logs `--soul edge-ops`/`verify-gate`. Quota: `~40%` cap, `~25-30%` wrap/plan (`<=25%`), `~10%` flush.
 

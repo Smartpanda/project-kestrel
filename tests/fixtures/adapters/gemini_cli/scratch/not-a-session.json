@@ -1,0 +1,11 @@
+{
+  "sessionId": "scratch-ignored",
+  "messages": [
+    {
+      "id": "s1",
+      "type": "gemini",
+      "model": "gemini-2.5-pro",
+      "tokens": {"input": 12345, "output": 100, "cached": 0, "thoughts": 0}
+    }
+  ]
+}

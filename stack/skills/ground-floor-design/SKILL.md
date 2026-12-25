@@ -1,7 +1,7 @@
 ---
 name: ground-floor-design
 description: >-
-  Ground-floor aesthetic, Example Web Helios (Example Web x Evangelion UI x Hype) unified FUI theme, Evangelion UI (ff.bio/ui/evangelion) base component system, sensory comfort (TBI-safe), audio-reactive motion physics, perceptual color, 60fps kernel hygiene, and routing to the kinetic-telemetry asset pool. Read BEFORE planning or implementing any UI, frontend, dashboard, PWA, CSS, Canvas/WebGL, shader, or visualizer task so Phase 1 starts at the user's target design bar.
+  Ground-floor aesthetic, Sun Dog Helios (Sun Dog x Evangelion UI x Hype) unified FUI theme, Evangelion UI (ff.bio/ui/evangelion) base component system, sensory comfort (TBI-safe), audio-reactive motion physics, perceptual color, 60fps kernel hygiene, and routing to the kinetic-telemetry asset pool. Read BEFORE planning or implementing any UI, frontend, dashboard, PWA, CSS, Canvas/WebGL, shader, or visualizer task so Phase 1 starts at the user's target design bar.
 ---
 
 # Ground-Floor Design System
@@ -20,7 +20,7 @@ Plan and build from the user's aesthetic, physiological, and interactive bar on 
 
 | Theme | Ground / Surface | Accent / Alert / Secondary | Typography | Borders & FX |
 |---|---|---|---|---|
-| **`helios`** (`data-theme="helios"`, **Example Web x Eva x Hype fusion**) | `#050508` / `#0b0c12`, `#12141f`, `#181b2a` | `#f59e0b` solar amber & `#b948ff` UV core; live-trace-only `#ff3300` vermilion / `#00b4cc` lifted cyan / `#ffcc00` gold / `#5ee39b` mint | Barlow Condensed, Share Tech Mono / Geist Mono (`tabular-nums`), optional Shippori Mincho B1 | `0px` corners, `1px rgba(245,158,11,0.22)` hairlines, `-45deg` hazard alerts, `data-halation="off"` at rest |
+| **`helios`** (`data-theme="helios"`, **Sun Dog x Eva x Hype fusion**) | `#050508` / `#0b0c12`, `#12141f`, `#181b2a` | `#f59e0b` solar amber & `#b948ff` UV core; live-trace-only `#ff3300` vermilion / `#00b4cc` lifted cyan / `#ffcc00` gold / `#5ee39b` mint | Barlow Condensed, Share Tech Mono / Geist Mono (`tabular-nums`), optional Shippori Mincho B1 | `0px` corners, `1px rgba(245,158,11,0.22)` hairlines, `-45deg` hazard alerts, `data-halation="off"` at rest |
 | **`modern`** (`modern`, `data-fui`, calm default) | `#09090b` / `#0f0f12`, `#18181b`, `#27272a` | `#d5b465` gold / `#e0361c` red / `#5a69c4` blue | Geist & Geist Mono (`11px` tracked uppercase labels; Mincho for kanji) | Borderless zinc cards + `1px rgba(255,255,255,0.1)` hairlines |
 | **`original`** (`amber`, NERV/MAGI FUI) | `#060405` / `#0b0607`, `#12090a` | `#f08724` amber / `#e31c18` vermilion / `#5ee39b` mint / `#4c96ff` blue | Barlow Condensed, Shippori Mincho B1, League Gothic, Newsreader, Share Tech Mono | `1–2px` amber borders (`rgba(240,135,36,0.5)`), subtle CSS halation (`--eu-glow`) |
 | **`mono`** (`mono`, `data-fui`, zero-glow focus) | `#0a0a0a` / `#0e0e0e`, `#171717`, `#212121` | `#e9e9e9` primary / `#ffffff` alarm / `#7a7a7a` secondary | Geist & Geist Mono | Zero-hue greys, `data-halation="off"` |
@@ -62,7 +62,7 @@ Plan and build from the user's aesthetic, physiological, and interactive bar on 
 ## 6. Editorial UI Geometry, Density & Intentional Copy
 
 - **Calm at Rest:** Dark editorial high-contrast surfaces at rest; reserve neon/glow states strictly for live reactive interactions, hovers, or audio visualizers.
-- **Sharp FUI vs. Capsule CTA Discipline:** Default to Evangelion UI's `0px` sharp-corner FUI geometry whenever possible; reserve `border-radius: 999px` strictly for primary interactive buttons only in existing non-FUI editorial surfaces (e.g., Example Web marketing pages). Render metadata/tags as plain text separated by middots (`·`), and style tabs/filters with clean underline indicators — no pill badge clutter.
+- **Sharp FUI vs. Capsule CTA Discipline:** Default to Evangelion UI's `0px` sharp-corner FUI geometry whenever possible; reserve `border-radius: 999px` strictly for primary interactive buttons only in existing non-FUI editorial surfaces (e.g., Sun Dog marketing pages). Render metadata/tags as plain text separated by middots (`·`), and style tabs/filters with clean underline indicators — no pill badge clutter.
 - **Inline Integration Over Section Sprawl:** Fold new telemetry, acknowledgements, or metadata cleanly into existing cards/bars instead of inflating layouts with redundant dashboard sections.
 - **Intentional Domain Voice:** Replace generic SaaS/ticketing boilerplate (`"RSVP required"`, `"Submit"`, `"Dashboard"`) with domain-authentic language matching the community/product voice.
 

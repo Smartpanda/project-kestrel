@@ -454,6 +454,23 @@ def _stack_populated() -> bool:
     return stack_dir.is_dir() and any(stack_dir.iterdir())
 
 
+class TestCompactHeaderControls(unittest.TestCase):
+    """Regression guard: compact header keeps Theme/Mute/Volume/Reset visible."""
+
+    def test_compact_hides_state_btns_not_controls_cluster(self) -> None:
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        display_none_rules = re.findall(r"([^{};]+)\{[^{}]*display\s*:\s*none\b[^{}]*\}", html)
+        hidden_selectors = [
+            sel.strip()
+            for block in display_none_rules
+            for sel in block.split(",")
+            if sel.strip()
+        ]
+        self.assertNotIn("body.compact .controls-cluster", hidden_selectors)
+        self.assertNotIn(".controls-cluster", hidden_selectors)
+        self.assertIn("body.compact .controls-cluster .state-btn", hidden_selectors)
+
+
 @unittest.skipUnless(_stack_populated(), "stack/ not populated yet (handled in Wave 2)")
 class TestStackSanity(unittest.TestCase):
     """Lightweight sanity hook for Wave 2 once stack/ is populated."""

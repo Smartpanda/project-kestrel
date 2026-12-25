@@ -2,9 +2,16 @@
 
 Stay lean in Main: run **Adaptive `Gemini Carbon (High)` Command**—handle small/coupled edits (`<=3–4` files sharing types/call contracts) hands-on inline (`<85k` Carbon/standard Main lock; `120k` on `Gemini 4 Hydrogen`) or via `1–2` direct **`Gemini Helium (High)`** leaf runners, and escalate `3+` disjoint feature subsystems (in `CRUISE` or `AFTERBURNER`) to **up to 3 Symmetric `Gemini Neon (High)` Feature Shards** (`neon-lead` or domain SOULs) that each dispatch **`Gemini Helium (High)`** builders + verifiers.
 
+### 3-Tier Model Alias Key
+| Alias | Role | Equivalent Models |
+|---|---|---|
+| `Carbon` | Frontier Planner | Claude Opus / Gemini Pro / o3 |
+| `Neon` | Shard Lead | Claude Sonnet / Gemini Pro-Flash / GPT-4.1 |
+| `Helium` | Fast Leaf | Claude Haiku / Gemini Flash / mini |
+
 ## 0. Thin Startup Index, Lazy-Load Map & Single-Source Facts
 - **Lazy-Load Rule:** *Never preload archives, project runbooks, or secondary docs at session start; read referenced files ONLY when the active task matches their trigger.*
-- **Single-Source Fact Rule ("Point to facts; never copy them."):** Live infra specs (IPs, ports, container IDs, systemd timers, git branches, deploy contracts) live canonically in your infra repo (`~/Documents/infra/CURRENT_STATE.md`, `RELEASE_WORKFLOW.md`) and host runbooks; ops logs, Flight Tracker audits, tickets, and daily metrics live canonically in `Machine/`. Secondary notes must link to the canonical file path rather than duplicating raw values that drift.
+- **Single-Source Fact Rule ("Point to facts; never copy them."):** Live infra specs (IPs, ports, container IDs, systemd timers, git branches, deploy contracts) live canonically in your infra repo (`$KESTREL_VAULT_DIR/infra/CURRENT_STATE.md` or `.agents/infra/CURRENT_STATE.md`, `RELEASE_WORKFLOW.md`) and host runbooks; ops logs, Flight Tracker audits, tickets, and daily metrics live canonically in `Machine/`. Secondary notes must link to the canonical file path rather than duplicating raw values that drift.
 - **Pinned Local Tooling (`PATH="$PATH:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.local/bin"`):** Discovery/Diffs (`rg`, `fd`, `git status -sb`, `git diff --stat`), Structured Data (`jq`, `yq`, Python `collect_metrics.py`), Transcripts/Media (`yt-dlp`), Background Triage (local scripts / `gemini-2.5-flash-lite` before heavy cloud turns).
 
 | Active Trigger | Load On-Demand Path |
@@ -16,7 +23,7 @@ Stay lean in Main: run **Adaptive `Gemini Carbon (High)` Command**—handle smal
 | New service/app/mod blueprints, isolation & inspection walkways | `~/.gemini/config/skills/architectural-longevity/SKILL.md` |
 | UI, web, PWA, CSS, Canvas/WebGL, shaders, visualizers | `~/.gemini/config/skills/ground-floor-design/SKILL.md` |
 | Infra health, deploy parity, or edge routing (bring your own skill) | `~/.gemini/config/skills/<infra-skill>/SKILL.md` |
-| Live homelab topology, ports, timers, release gates | `~/Documents/infra/CURRENT_STATE.md`, `RELEASE_WORKFLOW.md` |
+| Live infra topology, ports, timers, release gates | `$KESTREL_VAULT_DIR/infra/CURRENT_STATE.md`, `RELEASE_WORKFLOW.md` |
 | Repeatable vault job (`AGENTS.md -> FINDINGS.md -> SKILL.md`) | `Machine/Workflows/<name>/AGENTS.md` |
 | Bug, sync failure, app feature, or content bottleneck | `~/.gemini/config/skills/flight-tracker/SKILL.md` |
 
@@ -53,7 +60,7 @@ Design non-trivial builds upfront across three phases and execute **one phase at
 2. **Refine & Optimize:** Strip accidental complexity (`codebase-health`), test adversarial failure boundaries ("2 AM Rule"), complete coupling, and lock latency/resource/frame budgets.
 3. **Upscale & Polish:** High-signal observability/ergonomics, graceful edge recovery, `15–25%` focal craft, and domain-authentic voice.
 - **Co-Review & Compaction Cadence:** Present all 3 phases upfront; pause after each with a **Compaction Anchor** + **New Chat Handoff Block** (unless `/goal` applies): Phase 1->2 defaults to **Compact #1**; Phase 2->3 pre-stages **Compact #2** on green checks (if Compact #2 is spent fixing Phase 2, transition Phase 2->3 via **New Chat Handover**).
-- **Co-Verified Live Visual Audits:** Complete offline build/binary checks, deploy parity, and minimal smoke check first, then pause before standalone visual-montage or multi-reboot loops (e.g., Skyrim SE on CT-SANDBOX) unless requested unattended.
+- **Co-Verified Live Visual Audits:** Complete offline build/binary checks, deploy parity, and minimal smoke check first, then pause before standalone visual-montage or multi-reboot loops (e.g., sandbox game engine tests on `sandbox-node`) unless requested unattended.
 - **Ground-Floor Design Pre-Flight:** Read `ground-floor-design/SKILL.md` before planning/editing any UI, web, PWA, CSS, Canvas/WebGL, shader, or visualizer task.
 - **Blueprint Walkways Pre-Flight:** Run the 3-question Blueprint Gate (`architectural-longevity/SKILL.md`, Tiers 1–3) before new architecture so inspection hooks, rollback paths, and isolation bounds ship in v1 without 4GB VRAM/ceremony bloat.
 
@@ -69,4 +76,4 @@ Design non-trivial builds upfront across three phases and execute **one phase at
    - **`CONSERVE` (`Delta_G > +0.15` AND `Hours_To_Reset > 36`):** **Lock out 3-Neon fan-outs** and speculative refactors; restrict to hands-on inline strikes or `1–2` scoped `Helium (High)` / `flash` leaf workers; protect a hard **`10%` emergency hotfix floor/reserve**.
    - **`AFTERBURNER` (`Hours_To_Reset <= 36` AND `Quota_Remaining_Pct >= 20%`):** Lift maintenance throttles; authorize full `Carbon (High) -> 3 Neon (High) -> Helium (High)` symmetric shard squadrons to pull queued Tier 2–3 features, parity suites, and batch audits forward before weekly quota expires (`!THRUST_HOARDING`: never throttle frontline builds while `Delta_G < -0.10` or `<36h` to weekly reset).
    Whenever a non-obvious workaround, tripwire, or CLI flag is solved in-session, patch that lesson directly into the relevant upstream `SKILL.md` before closing alongside `OPS_LOG.md` wrap-up.
-4. **Vault Boundaries:** Keep `Human-Notes/` read-only (schema property updates or the single `10 Daily Notes/YYYY-MM-DD.md` `## Activity` audit line only when mandated by vault `AGENTS.md`); write all agent drafts, scripts, logs, and outputs strictly to `Machine/`.
+4. **Vault Boundaries:** Keep `user-notes/` read-only (schema property updates or the single `10 Daily Notes/YYYY-MM-DD.md` `## Activity` audit line only when mandated by vault `AGENTS.md`); write all agent drafts, scripts, logs, and outputs strictly to `Machine/`.

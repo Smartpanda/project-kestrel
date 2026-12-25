@@ -31,7 +31,7 @@ Token estimates use `round(len(text) / 4.0)`.
 ## Directory Layout & file-sync Topology
 
 ```text
-~/Documents/Vault/Machine/Souls/
+$KESTREL_VAULT_DIR/Machine/Souls/
 ├── README.md
 ├── REGISTRY.yaml
 ├── anansi/
@@ -60,11 +60,11 @@ Token estimates use `round(len(text) / 4.0)`.
 
 Note: `<soul|entity>/OPS_ARCHIVE.md` is created automatically on demand when `log_ops.py` FIFO-evicts older `## Recent Operations` bullets.
 
-- **Vault as source of truth:** All `SOUL.md`, `ENTITY.md`, `OPS_LOG.md`, `OPS_ARCHIVE.md`, `OPTIONAL_SPEC.md`, `REGISTRY.yaml`, and tooling scripts reside inside `~/Documents/Vault/Machine/Souls/`. Zero outward symlinks live inside `Machine/Souls/` so file-sync syncs cleanly across nodes.
+- **Vault as source of truth:** All `SOUL.md`, `ENTITY.md`, `OPS_LOG.md`, `OPS_ARCHIVE.md`, `OPTIONAL_SPEC.md`, `REGISTRY.yaml`, and tooling scripts reside inside `$KESTREL_VAULT_DIR/Machine/Souls/`. Zero outward symlinks live inside `Machine/Souls/` so file-sync syncs cleanly across nodes.
 - **Inbound config symlinks (per host):**
-  - `~/.gemini/config/souls` -> `~/Documents/Vault/Machine/Souls`
-  - `~/.gemini/config/skills/avatar-skill` -> `~/Documents/Vault/Machine/Skills/avatar-skill`
-- **Byte-identical `execution-director` mirror:** `sync_agents.py --check` enforces byte parity between `~/Documents/Vault/Machine/Skills/execution-director/SKILL.md` and `~/.gemini/config/plugins/execution-director/skills/execution-director/SKILL.md`.
+  - `~/.gemini/config/souls` -> `$KESTREL_VAULT_DIR/Machine/Souls`
+  - `~/.gemini/config/skills/avatar-skill` -> `$KESTREL_VAULT_DIR/Machine/Skills/avatar-skill`
+- **Byte-identical `execution-director` mirror:** `sync_agents.py --check` enforces byte parity between `$KESTREL_VAULT_DIR/Machine/Skills/execution-director/SKILL.md` and `~/.gemini/config/plugins/execution-director/skills/execution-director/SKILL.md`.
 
 ## Antigravity Custom Agent Wrappers (`sync_agents.py`)
 
@@ -97,49 +97,49 @@ Inside orchestrator sessions, delegate specialist work with `invoke_subagent(Typ
 
 ```bash
 # Dry check: validates token budgets, structured REGISTRY.yaml (souls: + tandem:), symlinks, ED mirror byte-parity, skill_order readability, conflict files, and wrapper drift/hashes
-python3 ~/Documents/Vault/Machine/Souls/scripts/sync_agents.py --check
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/sync_agents.py --check
 
 # Regenerate ~/.gemini/config/agents/{anansi,flight-tracker,game-modding,game-dev,web-dev}.md (stamps soul-source-sha256)
-python3 ~/Documents/Vault/Machine/Souls/scripts/sync_agents.py
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/sync_agents.py
 
 # Fast SessionStart check: silently recompile wrappers only if hashes mismatch or missing (0 stdout when clean)
-python3 ~/Documents/Vault/Machine/Souls/scripts/sync_agents.py --ensure-fresh
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/sync_agents.py --ensure-fresh
 
 # Snapshot and restore Souls + compiled agents outside file-sync (~/.gemini/backups/)
-python3 ~/Documents/Vault/Machine/Souls/scripts/sync_agents.py --snapshot
-python3 ~/Documents/Vault/Machine/Souls/scripts/sync_agents.py --restore ~/.gemini/backups/souls-snapshot-YYYYMMDD-HHMMSS.tar.gz
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/sync_agents.py --snapshot
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/sync_agents.py --restore ~/.gemini/backups/souls-snapshot-YYYYMMDD-HHMMSS.tar.gz
 ```
 
 ### 2. Append & Graduate FIFO Operations Lessons (`log_ops.py`)
 
 ```bash
 # Append a single-line lesson (auto-trims ## Recent Operations to 5 FIFO entries and archives evictions to <soul|entity>/OPS_ARCHIVE.md)
-python3 ~/Documents/Vault/Machine/Souls/scripts/log_ops.py \
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/log_ops.py \
   --soul anansi \
-  --scope CT-SANDBOX \
+  --scope sandbox-node \
   --lesson "Verify symlink parity before restarting remote daemons."
 
 # Preview without writing, override date, or run OPS_LOG.md + OPS_ARCHIVE.md schema checks
-python3 ~/Documents/Vault/Machine/Souls/scripts/log_ops.py \
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/log_ops.py \
   --soul web-dev --scope ui --lesson "Lock 60fps canvas resize guards." --date 2026-11-23 --dry-run
-python3 ~/Documents/Vault/Machine/Souls/scripts/log_ops.py --check
-python3 ~/Documents/Vault/Machine/Souls/scripts/log_ops.py --check --soul anansi --root ~/Documents/Vault/Machine/Souls
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/log_ops.py --check
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/log_ops.py --check --soul anansi --root $KESTREL_VAULT_DIR/Machine/Souls
 
 # Graduate or dismiss evicted OPS_ARCHIVE.md entries (- [evicted:<reason>] [graduated:<target>@YYYY-MM-DD] or [wont-graduate:<reason>@YYYY-MM-DD] <body>)
 # Exits 2 on missing archive, zero/malformed target matches, or ambiguous multi-line matches unless --all-matches is passed
-python3 ~/Documents/Vault/Machine/Souls/scripts/log_ops.py \
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/log_ops.py \
   --soul anansi --graduate "symlink parity" --target "execution-director/SKILL.md" --dry-run
-python3 ~/Documents/Vault/Machine/Souls/scripts/log_ops.py \
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/log_ops.py \
   --soul anansi --graduate "symlink parity" --target "execution-director/SKILL.md"
-python3 ~/Documents/Vault/Machine/Souls/scripts/log_ops.py \
-  --soul anansi --graduate "CT-SANDBOX" --target "Machine/Skills/skyrim-modding-CT-SANDBOX/SKILL.md" --all-matches
-python3 ~/Documents/Vault/Machine/Souls/scripts/log_ops.py \
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/log_ops.py \
+  --soul anansi --graduate "sandbox-node" --target "Machine/Skills/game-modding-sandbox/SKILL.md" --all-matches
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/log_ops.py \
   --soul anansi --dismiss "one-off" --reason "obsolete"
 
 # Pin/unpin OPS_LOG.md entries (max 2 [pinned] slots; pinned entries survive 6th-entry FIFO eviction; >110 est. tokens/entry requires --force)
-python3 ~/Documents/Vault/Machine/Souls/scripts/log_ops.py \
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/log_ops.py \
   --soul anansi --scope core --lesson "Keep critical invariant." --pin
-python3 ~/Documents/Vault/Machine/Souls/scripts/log_ops.py \
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/log_ops.py \
   --soul anansi --unpin "critical invariant"
 ```
 
@@ -147,26 +147,26 @@ python3 ~/Documents/Vault/Machine/Souls/scripts/log_ops.py \
 
 ```bash
 # List discovered personas (--include-tandem adds tandem entities from REGISTRY.yaml)
-python3 ~/Documents/Vault/Machine/Souls/scripts/export_soul_prompt.py --list
-python3 ~/Documents/Vault/Machine/Souls/scripts/export_soul_prompt.py --list --include-tandem
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/export_soul_prompt.py --list
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/export_soul_prompt.py --list --include-tandem
 
 # Text export (SOUL.md or ENTITY.md + OPS_LOG.md by default)
-python3 ~/Documents/Vault/Machine/Souls/scripts/export_soul_prompt.py --soul game-modding
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/export_soul_prompt.py --soul game-modding
 
 # Tandem entity JSON export (note: --with-avatar exits 2 for tandem entities)
-python3 ~/Documents/Vault/Machine/Souls/scripts/export_soul_prompt.py --soul flight-tracker --format json
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/export_soul_prompt.py --soul flight-tracker --format json
 
 # Raw LLM / voice prompt without ## Skill Order routing YAML, excluding OPS_LOG.md
-python3 ~/Documents/Vault/Machine/Souls/scripts/export_soul_prompt.py \
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/export_soul_prompt.py \
   --soul anansi --with-avatar --no-ops --strip-skill-order --format text
 
 # Full structured JSON bundle written atomically to file
-python3 ~/Documents/Vault/Machine/Souls/scripts/export_soul_prompt.py \
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/export_soul_prompt.py \
   --soul anansi --with-avatar --format json --out /tmp/anansi-bundle.json
 
 # Custom souls root
-python3 ~/Documents/Vault/Machine/Souls/scripts/export_soul_prompt.py \
-  --root ~/Documents/Vault/Machine/Souls --soul web-dev --format json
+python3 $KESTREL_VAULT_DIR/Machine/Souls/scripts/export_soul_prompt.py \
+  --root $KESTREL_VAULT_DIR/Machine/Souls --soul web-dev --format json
 ```
 
 JSON output keys: `acronym` (`"Skill Order User Log"`), `kind` (`"soul"` or `"tandem"`), `soul`, `version`, `role`, `components`, `est_tokens` (`soul`, `ops_log`, `avatar_spec`, `total`), `skill_order`, `skills_paths`, `cue_stripper`, and `system_prompt`.
@@ -187,7 +187,7 @@ from google.antigravity.types import TemplatedSystemInstructions
 raw = subprocess.check_output(
     [
         "python3",
-        "~/Documents/Vault/Machine/Souls/scripts/export_soul_prompt.py",
+        "$KESTREL_VAULT_DIR/Machine/Souls/scripts/export_soul_prompt.py",
         "--soul",
         "web-dev",
         "--strip-skill-order",
@@ -227,6 +227,6 @@ python3 ~/.gemini/config/plugins/execution-director/hooks/expertise_circuit_brea
 ## Verification Suite
 
 ```bash
-python3 -m unittest discover -s ~/Documents/Vault/Machine/Souls/tests -v
+python3 -m unittest discover -s $KESTREL_VAULT_DIR/Machine/Souls/tests -v
 python3 -m unittest discover -s ~/.gemini/config/plugins/execution-director/tests -v
 ```

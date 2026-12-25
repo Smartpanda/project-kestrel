@@ -34,8 +34,8 @@ class CircuitBreakerSoulsTest(unittest.TestCase):
             "~/.gemini/config/souls/anansi/OPS_LOG.md",
             "~/.gemini/config/souls/anansi/OPS_ARCHIVE.md",
             "~/.gemini/config/souls/anansi/AVATAR_SPEC.md",
-            str(Path.home() / "Documents/Vault/Machine/Souls/REGISTRY.yaml"),
-            f"/var{Path.home()}/Documents/Vault/Machine/Souls/web-dev/skills.json",
+            str(Path.home() / ".agents/vault/Machine/Souls/REGISTRY.yaml"),
+            f"/var{Path.home()}/.agents/vault/Machine/Souls/web-dev/skills.json",
         ]
         for p in positive_soul_docs:
             with self.subTest(soul_doc=p):
@@ -46,7 +46,7 @@ class CircuitBreakerSoulsTest(unittest.TestCase):
         self.assertTrue(cb.is_scratch_or_state_path("~/.gemini/config/souls/anansi/OPS_LOG.md"))
         self.assertTrue(
             cb.is_scratch_or_state_path(
-                str(Path.home() / "Documents/Vault/Machine/Souls/anansi/OPS_LOG.md")
+                str(Path.home() / ".agents/vault/Machine/Souls/anansi/OPS_LOG.md")
             )
         )
         self.assertFalse(cb.is_ops_log_path("~/.gemini/config/souls/anansi/SOUL.md"))
@@ -54,9 +54,9 @@ class CircuitBreakerSoulsTest(unittest.TestCase):
 
         negative_paths = [
             "Machine/Souls/scripts/sync_agents.py",
-            str(Path.home() / "Documents/Vault/Machine/Souls/scripts/sync_agents.py"),
+            str(Path.home() / ".agents/vault/Machine/Souls/scripts/sync_agents.py"),
             "Machine/Souls/tests/test_souls_tooling.py",
-            str(Path.home() / "Documents/Vault/Machine/Souls/tests/test_souls_tooling.py"),
+            str(Path.home() / ".agents/vault/Machine/Souls/tests/test_souls_tooling.py"),
             "Machine/Souls/scripts/README.md",
             "Machine/Souls/tests/README.md",
         ]
@@ -87,7 +87,7 @@ class CircuitBreakerSoulsTest(unittest.TestCase):
             "~/.gemini/config/souls/anansi/SOUL.md",
             "~/.gemini/config/souls/anansi/OPS_LOG.md",
             "~/.gemini/config/souls/anansi/AVATAR_SPEC.md",
-            str(Path.home() / "Documents/Vault/Machine/Souls/REGISTRY.yaml"),
+            str(Path.home() / ".agents/vault/Machine/Souls/REGISTRY.yaml"),
         ]
         for p in allowed_reads:
             for _ in range(3):
@@ -100,7 +100,7 @@ class CircuitBreakerSoulsTest(unittest.TestCase):
         for tool in ("write_file", "edit_file"):
             for p in (
                 "~/.gemini/config/souls/anansi/OPS_LOG.md",
-                str(Path.home() / "Documents/Vault/CURRENT_STATE.md"),
+                str(Path.home() / ".agents/vault/CURRENT_STATE.md"),
             ):
                 res = cb.handle_pre_tool_use(
                     {"toolCall": {"name": tool, "args": {"Path": p}}},
@@ -108,7 +108,7 @@ class CircuitBreakerSoulsTest(unittest.TestCase):
                 )
                 self.assertEqual(res.get("decision"), "allow", msg=f"{tool} {p}")
 
-        sync_script = str(Path.home() / "Documents/Vault/Machine/Souls/scripts/sync_agents.py")
+        sync_script = str(Path.home() / ".agents/vault/Machine/Souls/scripts/sync_agents.py")
         res_edit = cb.handle_pre_tool_use(
             {"toolCall": {"name": "edit_file", "args": {"Path": sync_script}}},
             state,
@@ -152,7 +152,7 @@ class CircuitBreakerSoulsTest(unittest.TestCase):
         for tool in ("edit_file", "write_file"):
             for p in (
                 "~/.gemini/config/souls/anansi/OPS_LOG.md",
-                str(Path.home() / "Documents/Vault/scratch/notes.md"),
+                str(Path.home() / ".agents/vault/scratch/notes.md"),
             ):
                 res = cb.handle_pre_tool_use(
                     {"toolCall": {"name": tool, "args": {"Path": p}}},
@@ -160,7 +160,7 @@ class CircuitBreakerSoulsTest(unittest.TestCase):
                 )
                 self.assertEqual(res.get("decision"), "allow", msg=f"{tool} {p}")
 
-        sync_script = str(Path.home() / "Documents/Vault/Machine/Souls/scripts/sync_agents.py")
+        sync_script = str(Path.home() / ".agents/vault/Machine/Souls/scripts/sync_agents.py")
         for tool in ("edit_file", "read_file"):
             res = cb.handle_pre_tool_use(
                 {"toolCall": {"name": tool, "args": {"Path": sync_script}}},
@@ -177,7 +177,7 @@ class CircuitBreakerSoulsTest(unittest.TestCase):
     def test_post_tool_use_repeat_read_exemption_and_gate_hygiene(self) -> None:
         state = cb.default_state()
         soul_tilde = "~/.gemini/config/souls/anansi/SOUL.md"
-        soul_vault = str(Path.home() / "Documents/Vault/Machine/Souls/anansi/SOUL.md")
+        soul_vault = str(Path.home() / ".agents/vault/Machine/Souls/anansi/SOUL.md")
 
         for p in (soul_tilde, soul_tilde, soul_vault, soul_vault):
             cb.handle_post_tool_use(
@@ -189,7 +189,7 @@ class CircuitBreakerSoulsTest(unittest.TestCase):
         self.assertEqual(state["file_read_counts"], {})
         self.assertEqual(state["file_read_ranges"], {})
 
-        sync_script = str(Path.home() / "Documents/Vault/Machine/Souls/scripts/sync_agents.py")
+        sync_script = str(Path.home() / ".agents/vault/Machine/Souls/scripts/sync_agents.py")
         for _ in range(2):
             cb.handle_post_tool_use(
                 {"toolCall": {"name": "read_file", "args": {"Path": sync_script}}},
@@ -242,7 +242,7 @@ class CircuitBreakerSoulsTest(unittest.TestCase):
         self.assertEqual(state["consecutive_cmd_failures"], 0)
 
     def test_parse_flight_epochs_skips_soul_doc_repeat_reads(self) -> None:
-        sync_script = str(Path.home() / "Documents/Vault/Machine/Souls/scripts/sync_agents.py")
+        sync_script = str(Path.home() / ".agents/vault/Machine/Souls/scripts/sync_agents.py")
         steps = [
             {"type": "USER_INPUT"},
             {
@@ -282,7 +282,7 @@ class CircuitBreakerSoulsTest(unittest.TestCase):
         )
         self.assertEqual(res_ops.get("decision"), "allow")
 
-        sync_script = str(Path.home() / "Documents/Vault/Machine/Souls/scripts/sync_agents.py")
+        sync_script = str(Path.home() / ".agents/vault/Machine/Souls/scripts/sync_agents.py")
         res_code = cb.handle_pre_tool_use(
             {"toolCall": {"name": "edit_file", "args": {"Path": sync_script}}},
             state,
@@ -1855,7 +1855,7 @@ class CircuitBreakerUpgradesV21Test(unittest.TestCase):
                 self._write_long_lines(txt_p, ["hello"], 405)
                 self.assertIsNone(cb.extract_symbol_map(str(txt_p)))
 
-                for sub in ("Human-Notes/note.md", ".env.py", "my_secret.py", "auth_token.ts", "credentials.js"):
+                for sub in ("user-notes/note.md", ".env.py", "my_secret.py", "auth_token.ts", "credentials.js"):
                     p_ex = root / sub
                     p_ex.parent.mkdir(parents=True, exist_ok=True)
                     self._write_long_lines(p_ex, ["# Top", "def s(): pass"], 405)
@@ -1914,7 +1914,7 @@ class CircuitBreakerUpgradesV21Test(unittest.TestCase):
             return_value=mock.Mock(returncode=1, stdout="err1\nerr2\nerr3", stderr=""),
         ) as m_run:
             res_souls = cb.run_post_edit_autogate(
-                str(Path.home() / "Documents/Vault/Machine/Souls/anansi/OPS_LOG.md")
+                str(Path.home() / ".agents/vault/Machine/Souls/anansi/OPS_LOG.md")
             )
             self.assertIsNotNone(res_souls)
             assert res_souls is not None
@@ -1939,7 +1939,7 @@ class CircuitBreakerUpgradesV21Test(unittest.TestCase):
             "subprocess.run", side_effect=cb.subprocess.TimeoutExpired(cmd="x", timeout=1.8)
         ):
             self.assertIsNone(
-                cb.run_post_edit_autogate(str(Path.home() / "Documents/Vault/Machine/Skills/foo.md"))
+                cb.run_post_edit_autogate(str(Path.home() / ".agents/vault/Machine/Skills/foo.md"))
             )
 
     def test_post_edit_autogate_ruff_fast_lint_and_fail_open(self) -> None:
@@ -2059,7 +2059,7 @@ class CircuitBreakerUpgradesV21Test(unittest.TestCase):
                 ) as subproc_mock,
             ):
                 res_fallthrough = cb.run_post_edit_autogate(
-                    str(Path.home() / "Documents/Vault/Machine/Souls/bad_utf8.py")
+                    str(Path.home() / ".agents/vault/Machine/Souls/bad_utf8.py")
                 )
                 subproc_mock.assert_called_once()
                 self.assertIn("[AUTO-GATE py: SYNTAX FAIL bad_utf8.py:0:0 invalid UTF-8", res_fallthrough or "")
@@ -2087,7 +2087,7 @@ class CircuitBreakerUpgradesV21Test(unittest.TestCase):
             env_f.write_text("SECRET=123\n", encoding="utf-8")
             key_f = ldir / "api_key.py"
             key_f.write_text("API='abc'\n", encoding="utf-8")
-            human_dir = ldir / "Human-Notes"
+            human_dir = ldir / "user-notes"
             human_dir.mkdir()
             human_f = human_dir / "diary.py"
             human_f.write_text("x = 1\n", encoding="utf-8")
@@ -2537,7 +2537,7 @@ class CircuitBreakerThreeTierPhase2Test(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             big_file = Path(td) / "big_module.py"
             big_file.write_text("\n".join(f"line_{i} = {i}" for i in range(1, 281)), encoding="utf-8")
-            skill_file = Path.home() / "Documents/Vault/Machine/Skills/execution-director/SKILL.md"
+            skill_file = Path.home() / ".agents/vault/Machine/Skills/execution-director/SKILL.md"
             scratch_file = Path(td) / "scratch" / "notes.txt"
             scratch_file.parent.mkdir(parents=True, exist_ok=True)
             scratch_file.write_text("x\n" * 200, encoding="utf-8")
@@ -2909,7 +2909,7 @@ class CircuitBreakerThreeTierPhase2Test(unittest.TestCase):
         for sym in ("classify_media_read_bloat", "score_task_flight_v2", "grade_band_v2", "extract_epoch_peaks"):
             self.assertIn(sym, pg.__all__)
 
-        audit_root = Path(os.environ.get("AGY_VAULT_ROOT") or str(Path.home() / "Documents/Vault"))
+        audit_root = Path(os.environ.get("KESTREL_VAULT_DIR") or os.environ.get("AGY_VAULT_ROOT") or str(Path.home() / ".agents/vault"))
         audit_path = audit_root / "Machine/Scripts/audit_context_efficiency.py"
         if not audit_path.is_file():
             self.skipTest(f"audit_context_efficiency.py not found at {audit_path}")
@@ -3138,13 +3138,13 @@ class CircuitBreakerThreeTierPhase2Test(unittest.TestCase):
         self.assertEqual(canon_fn("/private/etc/hosts"), "/etc/hosts")
         self.assertEqual(canon_fn("/private/Users/alice/Vault"), "/Users/alice/Vault")
         self.assertEqual(
-            canon_fn(f"/var{Path.home()}/Documents/Vault"),
-            f"{Path.home()}/Documents/Vault",
+            canon_fn(f"/var{Path.home()}/.agents/vault"),
+            f"{Path.home()}/.agents/vault",
         )
         with mock.patch.object(cb.Path, "home", return_value=Path("/home/alice")):
             self.assertEqual(
-                canon_fn("/var/home/alice/Documents/Vault"),
-                "/home/alice/Documents/Vault",
+                canon_fn("/var/home/alice/.agents/vault"),
+                "/home/alice/.agents/vault",
             )
         # _ABS_PATH_LINE_RE covers /private/{var,tmp,etc,Users}/
         for sample in (

@@ -1,6 +1,6 @@
 version: "1.0.0"
 default: anansi
-root: ~/Documents/Vault/Machine/Souls
+root: ~/.agents/vault/Machine/Souls
 agent_dir: ~/.gemini/config/agents
 souls:
   anansi:

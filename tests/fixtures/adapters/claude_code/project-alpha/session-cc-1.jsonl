@@ -1,0 +1,6 @@
+{"type":"summary","summary":"Claude Code Refactor Audit","sessionId":"cc-sess-1"}
+{"type":"user","sessionId":"cc-sess-1","cwd":"/Users/dev/project-alpha","timestamp":"2026-12-24T10:00:00Z","message":{"role":"user","content":"Audit parser"}}
+{"type":"assistant","sessionId":"cc-sess-1","cwd":"/Users/dev/project-alpha","isSidechain":false,"timestamp":"2026-12-24T10:00:05Z","message":{"id":"msg_cc_1","model":"claude-sonnet-4-20250514","usage":{"input_tokens":1000,"cache_read_input_tokens":4000,"cache_creation_input_tokens":500,"output_tokens":120},"content":[{"type":"tool_use","name":"Read"}]}}
+{"type":"assistant","sessionId":"cc-sess-1","cwd":"/Users/dev/project-alpha","isSidechain":false,"timestamp":"2026-12-24T10:00:06Z","message":{"id":"msg_cc_1","model":"claude-sonnet-4-20250514","usage":{"input_tokens":1000,"cache_read_input_tokens":4000,"cache_creation_input_tokens":500,"output_tokens":200},"content":[{"type":"text","text":"done"}]}}
+{corrupt-cc-line
+{"type":"assistant","sessionId":"cc-sess-1","cwd":"/Users/dev/project-alpha","isSidechain":true,"timestamp":"2026-12-24T10:00:12Z","message":{"id":"msg_cc_2","model":"claude-haiku-4-5","usage":{"input_tokens":300,"cache_read_input_tokens":1200,"cache_creation_input_tokens":100,"output_tokens":80},"content":[{"type":"text","text":"subagent check"}]}}

@@ -1164,6 +1164,121 @@
         spindle: "rgba(28, 25, 23, 0.24)"
       };
 
+      const ORIGINAL_PALETTE = {
+        isLight: false,
+        bgOuter: "#060405",
+        bgWell: "#12090a",
+        plateDisc: [18, 9, 10],
+        plateDiscEdge: [9, 5, 6],
+        plateAlpha: 0.85,
+        bezelBase: [30, 16, 14],
+        bezelTop: "rgba(240, 135, 36, 0.46)",
+        bezelBot: "rgba(247, 237, 226, 0.14)",
+        bezelTopRgb: [240, 135, 36],
+        bezelBotRgb: [247, 237, 226],
+        hairline: "rgba(240, 135, 36, 0.30)",
+        hairlineSoft: "rgba(247, 237, 226, 0.10)",
+        tick: "rgba(240, 135, 36, 0.54)",
+        tickMinor: "rgba(185, 147, 114, 0.30)",
+        textPrimary: "#f7ede2",
+        textMuted: "rgba(185, 147, 114, 0.80)",
+        amberRgb: [240, 135, 36],
+        amberWire: "rgba(240, 135, 36, 0.54)",
+        cyanRgb: [227, 28, 24],
+        cyanWire: "rgba(227, 28, 24, 0.48)",
+        uvRgb: [227, 28, 24],
+        mintRgb: [94, 227, 155],
+        eclipseHex: "#e31c18",
+        lockHex: "#5ee39b",
+        fluxHex: "#f08724",
+        fluxRgb: [240, 135, 36],
+        sandSparse: [116, 86, 68],
+        sandMid: [218, 190, 158],
+        sandCrest: [247, 237, 226],
+        sandShadowRgb: [6, 4, 5],
+        sandStateMix: 0.24,
+        spindle: "rgba(240, 135, 36, 0.28)"
+      };
+
+      const MODERN_PALETTE = {
+        isLight: false,
+        bgOuter: "#09090b",
+        bgWell: "#18181b",
+        plateDisc: [24, 24, 27],
+        plateDiscEdge: [12, 12, 14],
+        plateAlpha: 0.84,
+        bezelBase: [32, 32, 38],
+        bezelTop: "rgba(213, 180, 101, 0.42)",
+        bezelBot: "rgba(244, 244, 245, 0.14)",
+        bezelTopRgb: [213, 180, 101],
+        bezelBotRgb: [244, 244, 245],
+        hairline: "rgba(213, 180, 101, 0.28)",
+        hairlineSoft: "rgba(255, 255, 255, 0.10)",
+        tick: "rgba(213, 180, 101, 0.50)",
+        tickMinor: "rgba(161, 161, 170, 0.28)",
+        textPrimary: "#f4f4f5",
+        textMuted: "rgba(161, 161, 170, 0.78)",
+        amberRgb: [213, 180, 101],
+        amberWire: "rgba(213, 180, 101, 0.52)",
+        cyanRgb: [107, 124, 255],
+        cyanWire: "rgba(107, 124, 255, 0.54)",
+        uvRgb: [107, 124, 255],
+        mintRgb: [94, 227, 155],
+        eclipseHex: "#6b7cff",
+        lockHex: "#5ee39b",
+        fluxHex: "#d5b465",
+        fluxRgb: [213, 180, 101],
+        sandSparse: [100, 100, 110],
+        sandMid: [204, 204, 212],
+        sandCrest: [244, 244, 245],
+        sandShadowRgb: [9, 9, 11],
+        sandStateMix: 0.22,
+        spindle: "rgba(213, 180, 101, 0.26)"
+      };
+
+      const MONO_PALETTE = {
+        isLight: false,
+        bgOuter: "#0a0a0a",
+        bgWell: "#171717",
+        plateDisc: [23, 23, 23],
+        plateDiscEdge: [12, 12, 12],
+        plateAlpha: 0.86,
+        bezelBase: [32, 32, 32],
+        bezelTop: "rgba(233, 233, 233, 0.36)",
+        bezelBot: "rgba(154, 154, 154, 0.16)",
+        bezelTopRgb: [233, 233, 233],
+        bezelBotRgb: [154, 154, 154],
+        hairline: "rgba(233, 233, 233, 0.24)",
+        hairlineSoft: "rgba(255, 255, 255, 0.14)",
+        tick: "rgba(233, 233, 233, 0.50)",
+        tickMinor: "rgba(138, 138, 138, 0.30)",
+        textPrimary: "#e9e9e9",
+        textMuted: "rgba(138, 138, 138, 0.84)",
+        amberRgb: [233, 233, 233],
+        amberWire: "rgba(233, 233, 233, 0.50)",
+        cyanRgb: [154, 154, 154],
+        cyanWire: "rgba(154, 154, 154, 0.52)",
+        uvRgb: [184, 184, 184],
+        mintRgb: [212, 212, 212],
+        eclipseHex: "#9a9a9a",
+        lockHex: "#e9e9e9",
+        fluxHex: "#d4d4d4",
+        fluxRgb: [212, 212, 212],
+        sandSparse: [92, 92, 92],
+        sandMid: [184, 184, 184],
+        sandCrest: [233, 233, 233],
+        sandShadowRgb: [10, 10, 10],
+        sandStateMix: 0.14,
+        spindle: "rgba(233, 233, 233, 0.24)"
+      };
+
+      const THEME_PALETTES = {
+        helios: DARK_PALETTE,
+        original: ORIGINAL_PALETTE,
+        modern: MODERN_PALETTE,
+        mono: MONO_PALETTE
+      };
+
       function detectLightTheme() {
         const root = document.documentElement;
         if (root.classList.contains("light")) return true;
@@ -1179,6 +1294,14 @@
           }
         }
         return false;
+      }
+
+      function resolveThemePalette() {
+        if (detectLightTheme()) return LIGHT_PALETTE;
+        const theme = String(
+          (document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme) || "helios"
+        ).toLowerCase();
+        return THEME_PALETTES[theme] || DARK_PALETTE;
       }
 
       function mixRgb(a, b, t) {
@@ -1470,7 +1593,7 @@
       const bgCanvas = document.createElement("canvas");
       const bgCtx = bgCanvas.getContext("2d");
 
-      let palette = detectLightTheme() ? LIGHT_PALETTE : DARK_PALETTE;
+      let palette = resolveThemePalette();
       let width = 680;
       let height = 352;
       let dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1617,9 +1740,12 @@
       }
 
       function resize() {
+        const parentRect = canvas.parentElement ? canvas.parentElement.getBoundingClientRect() : null;
         const rect = canvas.getBoundingClientRect();
-        width = Math.max(260, Math.round(rect.width || canvas.clientWidth || 680));
-        height = Math.max(280, Math.round(rect.height || 352));
+        const measuredW = rect.width || canvas.clientWidth || (parentRect ? parentRect.width : 0) || 680;
+        const measuredH = rect.height || canvas.clientHeight || (parentRect ? parentRect.height : 0) || 220;
+        width = Math.max(260, Math.round(measuredW));
+        height = Math.max(220, Math.round(measuredH));
         dpr = Math.min(window.devicePixelRatio || 1, 2);
         canvas.width = Math.round(width * dpr);
         canvas.height = Math.round(height * dpr);
@@ -2686,19 +2812,23 @@
       }
 
       function tick(now) {
-        loopActive = false;
         if (document.hidden) {
+          loopActive = false;
           updateToneEngine();
           return;
         }
-        const isUnfocused = typeof document.hasFocus === "function" && !document.hasFocus();
-        if (isUnfocused && lastDrawTime && (now - lastDrawTime) < 38) {
-          loopActive = true;
+        let hasHostFocus = typeof document.hasFocus !== "function" || document.hasFocus();
+        if (!hasHostFocus && typeof window !== "undefined" && window.parent && window.parent !== window) {
+          try {
+            hasHostFocus = typeof window.parent.document.hasFocus === "function" && window.parent.document.hasFocus();
+          } catch (_) {}
+        }
+        if (!hasHostFocus && lastDrawTime && (now - lastDrawTime) < 38) {
           rafId = requestAnimationFrame(tick);
           return;
         }
         if (!lastTime) lastTime = now;
-        const rawDt = Math.min((now - lastTime) / 1000, 0.065);
+        const rawDt = Math.min(Math.max(0, (now - lastTime) / 1000), 0.065);
         lastTime = now;
         lastDrawTime = now;
 
@@ -2735,7 +2865,11 @@
           camMoving ||
           sim.nr05Flash > 0.001 ||
           Math.abs(sim.lockRate) > 0.05;
-        if (needsLoop) requestTick();
+        if (needsLoop) {
+          rafId = requestAnimationFrame(tick);
+        } else {
+          loopActive = false;
+        }
       }
 
       // ---------- Controls ----------
@@ -2874,7 +3008,7 @@
       });
 
       function onThemeChange() {
-        palette = detectLightTheme() ? LIGHT_PALETTE : DARK_PALETTE;
+        palette = resolveThemePalette();
         bakeSandLuts();
         bakeBackground();
         draw();
@@ -2888,6 +3022,10 @@
         });
       }
       window.addEventListener("resize", resize);
+      if (typeof ResizeObserver === "function") {
+        const ro = new ResizeObserver(() => resize());
+        ro.observe(canvas.parentElement || canvas);
+      }
       window.addEventListener("pagehide", () => {
         if (audioCtx && toneMasterGain) {
           toneMasterGain.gain.setTargetAtTime(0.0, audioCtx.currentTime, 0.01);

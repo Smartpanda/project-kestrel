@@ -48,7 +48,7 @@ Every `flight-tracker` audit MUST check and flag:
 - **Cohort & Instrumentation Parity Check (Multi-Host Audits):**
   - Always split metrics into **Pre-Stack Vanilla**, **Transition/Bootstrap** (chats started pre-hook or running HostStack setup), and **Steady-State Post-Stack** so migration spikes do not mask steady-state `>120k` burn.
   - Flag any child subagent transcript missing `SessionStart` hook text or ledger entry (observed on Windows media-host `2026-12-23`: 3/3 child chats unlogged vs. Mac `32/32`).
-  - Flag duplicate active `SKILL.md` packs between `~/.agents/skills/` and `~/.gemini/config/skills-disabled/` (catalog FM bloat).
+  - Flag duplicate active `SKILL.md` packs between `~/.agents/skills/` and `~/.gemini/config/optional-packs/` (catalog FM bloat).
 
 ## 5. Verification & Tooling
 - Python scorer: `python3 Machine/Scripts/audit_context_efficiency.py [--days 7] [--json] [--top 5]`

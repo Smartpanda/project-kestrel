@@ -10,7 +10,15 @@ Stdlib-only; never raises or writes tracebacks to stdout.
 from __future__ import annotations
 
 import contextlib
-import fcntl
+try:
+    import fcntl as _fcntl
+except ImportError:
+    _fcntl = None
+
+try:
+    import msvcrt as _msvcrt
+except ImportError:
+    _msvcrt = None
 import json
 import math
 import os
@@ -25,6 +33,20 @@ import urllib.request
 from typing import Any
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from adapters.antigravity import ANTIGRAVITY_ROOTS  # noqa: E402
+from security import read_existing_token  # noqa: E402
+
+_CATALOG_ERR: Exception | None = None
+try:
+    import model_catalog as _mc  # noqa: E402
+except Exception as _exc:
+    _mc = None  # type: ignore[assignment]
+    _CATALOG_ERR = _exc
+    sys.stderr.write(f"[hook_bridge] model catalog unavailable: {_exc}\n")
+
 RUN_DIR = pathlib.Path(os.environ.get("KESTREL_RUN_DIR", "").strip() or (SCRIPT_DIR / ".run")).expanduser()
 HOOK_TOKENS_PATH = RUN_DIR / "hook_tokens.json"
 HOOK_TOKENS_LOCK = RUN_DIR / "hook_tokens.lock"
@@ -36,12 +58,6 @@ HEAD_READ_BYTES = 8 * 1024
 TAIL_READ_BYTES = 256 * 1024
 TITLE_CACHE_TTL_S = 30.0
 MAX_TRACKED_TOKEN_CONVS = 64
-
-POSSIBLE_ROOTS = (
-    os.path.expanduser("~/.gemini/antigravity"),
-    os.path.expanduser("~/.gemini/antigravity-obsidian"),
-    os.path.expanduser("~/.gemini/antigravity-cli"),
-)
 
 _SWARM_WORKER_TAG_RE = re.compile(
     r"<swarm_worker>\s*[\s\S]*?</swarm_worker>", re.IGNORECASE
@@ -196,7 +212,7 @@ def _lookup_db_meta(conv_id: str, transcript_path: str = "") -> tuple[str, str, 
             tp = pathlib.Path(transcript_path)
             if len(tp.parents) >= 5:
                 roots.append(str(tp.parents[4]))
-    for r in POSSIBLE_ROOTS:
+    for r in ANTIGRAVITY_ROOTS:
         if r not in roots:
             roots.append(r)
 
@@ -402,6 +418,29 @@ def _read_turn_latch(conv_id: str) -> dict[str, Any]:
         }
 
 
+@contextlib.contextmanager
+def _file_lock(fh: Any):
+    """Acquire an exclusive advisory lock on fh using fcntl (POSIX) or msvcrt (Windows)."""
+    if _fcntl is not None:
+        _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
+    elif _msvcrt is not None:
+        fh.seek(0)
+        _msvcrt.locking(fh.fileno(), _msvcrt.LK_LOCK, 1)
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                fh.seek(0)
+                _msvcrt.locking(fh.fileno(), _msvcrt.LK_UNLCK, 1)
+    else:
+        yield
+
+
 def _update_turn_store(
     conv_id: str,
     context_tokens: int | None,
@@ -420,62 +459,60 @@ def _update_turn_store(
     try:
         RUN_DIR.mkdir(parents=True, exist_ok=True)
         lock_fh = open(HOOK_TOKENS_LOCK, "a+", encoding="utf-8")
-        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        with _file_lock(lock_fh):
+            store: dict[str, dict[str, Any]] = {}
+            try:
+                loaded = json.loads(HOOK_TOKENS_PATH.read_text(encoding="utf-8"))
+                store, _ = _sanitize_token_store(loaded)
+            except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+                store = {}
 
-        store: dict[str, dict[str, Any]] = {}
-        try:
-            loaded = json.loads(HOOK_TOKENS_PATH.read_text(encoding="utf-8"))
-            store, _ = _sanitize_token_store(loaded)
-        except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
-            store = {}
+            prev_entry = dict(store.get(key) or {})
+            prev_tokens = int(prev_entry.get("last_tokens", 0))
+            if context_tokens is not None:
+                safe_ctx = max(0, int(context_tokens))
+                delta = max(0, safe_ctx - prev_tokens)
+                prev_entry["last_tokens"] = safe_ctx
+            else:
+                delta = 0
+                prev_entry["last_tokens"] = prev_tokens
+            prev_entry["ts"] = int(time.time())
 
-        prev_entry = dict(store.get(key) or {})
-        prev_tokens = int(prev_entry.get("last_tokens", 0))
-        if context_tokens is not None:
-            safe_ctx = max(0, int(context_tokens))
-            delta = max(0, safe_ctx - prev_tokens)
-            prev_entry["last_tokens"] = safe_ctx
-        else:
-            delta = 0
-            prev_entry["last_tokens"] = prev_tokens
-        prev_entry["ts"] = int(time.time())
+            if latch_updates:
+                for lk in ("turn_delegated", "turn_plan_handoff"):
+                    if lk in latch_updates:
+                        prev_entry[lk] = bool(latch_updates[lk])
+                for lk, lim in (("last_subagent_tool", 120), ("last_subagent_task", 280)):
+                    if lk in latch_updates:
+                        prev_entry[lk] = str(latch_updates[lk] or "")[:lim]
+                if "model_name" in latch_updates:
+                    cleaned_model = str(latch_updates["model_name"] or "").strip()[:64]
+                    if cleaned_model:
+                        prev_entry["model_name"] = cleaned_model
 
-        if latch_updates:
-            for lk in ("turn_delegated", "turn_plan_handoff"):
-                if lk in latch_updates:
-                    prev_entry[lk] = bool(latch_updates[lk])
-            for lk, lim in (("last_subagent_tool", 120), ("last_subagent_task", 280)):
-                if lk in latch_updates:
-                    prev_entry[lk] = str(latch_updates[lk] or "")[:lim]
-            if "model_name" in latch_updates:
-                cleaned_model = str(latch_updates["model_name"] or "").strip()[:64]
-                if cleaned_model:
-                    prev_entry["model_name"] = cleaned_model
+            store[key] = prev_entry
 
-        store[key] = prev_entry
+            if len(store) > MAX_TRACKED_TOKEN_CONVS:
+                ordered = sorted(
+                    store.items(),
+                    key=lambda kv: int(kv[1].get("ts", 0)),
+                )
+                store = dict(ordered[-MAX_TRACKED_TOKEN_CONVS:])
 
-        if len(store) > MAX_TRACKED_TOKEN_CONVS:
-            ordered = sorted(
-                store.items(),
-                key=lambda kv: int(kv[1].get("ts", 0)),
-            )
-            store = dict(ordered[-MAX_TRACKED_TOKEN_CONVS:])
-
-        _atomic_write_json(HOOK_TOKENS_PATH, store)
-        latch_out = {
-            "turn_delegated": bool(prev_entry.get("turn_delegated", False)),
-            "turn_plan_handoff": bool(prev_entry.get("turn_plan_handoff", False)),
-            "last_subagent_tool": str(prev_entry.get("last_subagent_tool") or "")[:120],
-            "last_subagent_task": str(prev_entry.get("last_subagent_task") or "")[:280],
-            "model_name": str(prev_entry.get("model_name") or "")[:64],
-        }
-        return delta, latch_out
+            _atomic_write_json(HOOK_TOKENS_PATH, store)
+            latch_out = {
+                "turn_delegated": bool(prev_entry.get("turn_delegated", False)),
+                "turn_plan_handoff": bool(prev_entry.get("turn_plan_handoff", False)),
+                "last_subagent_tool": str(prev_entry.get("last_subagent_tool") or "")[:120],
+                "last_subagent_task": str(prev_entry.get("last_subagent_task") or "")[:280],
+                "model_name": str(prev_entry.get("model_name") or "")[:64],
+            }
+            return delta, latch_out
     except OSError:
         return 0, default_latch
     finally:
         if lock_fh is not None:
             with contextlib.suppress(OSError):
-                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
                 lock_fh.close()
 
 
@@ -555,27 +592,10 @@ def _extract_tool_task(tool_name: str, args: Any) -> str:
 
 
 def classify_model_tier(model_name: str, fallback: str = "") -> str:
-    """Map model string case-insensitively to the 9-tier Project Kestrel catalog."""
-    low = str(model_name or "").strip().lower()
-    if not low:
+    """Map model string case-insensitively to the Project Kestrel model catalog."""
+    if _mc is None:
         return fallback
-    if "carbon" in low:
-        return "CARBON"
-    if "neon" in low:
-        return "NEON"
-    if "helium" in low:
-        return "HELIUM"
-    if "hydrogen" in low:
-        return "HYDROGEN"
-    if "argon" in low:
-        return "ARGON"
-    if any(tok in low for tok in ("claude", "opus", "sonnet", "haiku")):
-        return "CLAUDE"
-    if "flash" in low:
-        return "FLASH"
-    if any(tok in low for tok in ("ollama", "qwen", "llama", "mlx", "local")):
-        return "LOCAL"
-    return "OTHER"
+    return _mc.classify(model_name, fallback=fallback, preserve_empty_fallback=True)
 
 
 def build_event_payload(
@@ -704,7 +724,8 @@ def build_event_payload(
     else:
         return None
 
-    lock_limit = 120_000 if "hydrogen" in model_name.lower() else 85_000
+    tier = classify_model_tier(model_name)
+    lock_limit = _mc.lock_for(tier or "OTHER", is_subagent=False) if _mc is not None else 1
     safe_ctx = max(0, int(context_tokens))
     quota_pct = round(min(100.0, (safe_ctx / lock_limit) * 100.0), 1)
 
@@ -735,10 +756,17 @@ def _post_event(event_payload: dict[str, Any]) -> None:
     base_url = os.environ.get("KESTREL_HYPE_URL", DEFAULT_URL).rstrip("/")
     url = f"{base_url}/event"
     body = json.dumps(event_payload, separators=(",", ":")).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    try:
+        token = read_existing_token(RUN_DIR)
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+    except Exception:
+        pass
     req = urllib.request.Request(
         url,
         data=body,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     try:
@@ -1011,7 +1039,14 @@ def _run_self_test() -> int:
 
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "--self-test":
+        if _mc is None:
+            raise RuntimeError(f"model catalog failed to load: {_CATALOG_ERR}")
         return _run_self_test()
+
+    if _mc is None:
+        sys.stderr.write(f"[hook_bridge] exiting fail-open without catalog: {_CATALOG_ERR}\n")
+        print("{}")
+        return 0
 
     event_name = ""
     try:

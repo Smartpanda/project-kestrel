@@ -1,0 +1,109 @@
+{
+  "schema": "kestrel.models/1",
+  "gates": {
+    "approach": 65000,
+    "lock": 85000,
+    "subagent_cap": 110000
+  },
+  "families": [
+    {
+      "id": "CARBON",
+      "match": ["carbon"],
+      "context_window": 1048576,
+      "lock": 85000,
+      "short": "C",
+      "color": "#f59e0b"
+    },
+    {
+      "id": "NEON",
+      "match": ["neon"],
+      "context_window": 1048576,
+      "lock": 85000,
+      "short": "N",
+      "color": "#b948ff"
+    },
+    {
+      "id": "HELIUM",
+      "match": ["helium"],
+      "context_window": 1048576,
+      "lock": 85000,
+      "short": "H",
+      "color": "#00b4cc"
+    },
+    {
+      "id": "HYDROGEN",
+      "match": ["hydrogen"],
+      "context_window": 1048576,
+      "lock": 120000,
+      "short": "Y",
+      "color": "#ffcc00"
+    },
+    {
+      "id": "ARGON",
+      "match": ["argon"],
+      "context_window": 1048576,
+      "lock": 85000,
+      "short": "A",
+      "color": "#38bdf8"
+    },
+    {
+      "id": "CLAUDE",
+      "match": ["claude", "opus", "sonnet", "haiku"],
+      "context_window": 200000,
+      "lock": 85000,
+      "short": "L",
+      "color": "#fb923c"
+    },
+    {
+      "id": "FLASH",
+      "match": ["flash"],
+      "context_window": 1048576,
+      "lock": 85000,
+      "short": "F",
+      "color": "#5ee39b"
+    },
+    {
+      "id": "LOCAL",
+      "match": [
+        "ollama",
+        "qwen",
+        "llama",
+        "mlx",
+        "local",
+        "deepseek",
+        "mistral",
+        "gemma",
+        "phi",
+        "lmstudio"
+      ],
+      "context_window": 131072,
+      "lock": 85000,
+      "short": "M",
+      "color": "#a3e635"
+    },
+    {
+      "id": "OPENAI",
+      "match": ["gpt-", "o3", "o4", "codex"],
+      "context_window": 200000,
+      "lock": 85000,
+      "short": "G",
+      "color": "#2dd4bf"
+    },
+    {
+      "id": "GEMINI",
+      "match": ["gemini"],
+      "context_window": 1048576,
+      "lock": 85000,
+      "short": "P",
+      "color": "#4cc9f0"
+    },
+    {
+      "id": "OTHER",
+      "match": [],
+      "context_window": null,
+      "lock": 85000,
+      "short": "O",
+      "color": "#a4aebe"
+    }
+  ]
+}

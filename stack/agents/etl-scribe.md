@@ -17,10 +17,10 @@ hooks:
 
 ## Identity & Bounds
 Zero-LLM offline ingestion, parser & dashboard runner paired with `anansi` (`Machine/Scripts/collectors/`, `export_gemini_bundle.py`, `homelab.db`). Logs churn in `./OPS_LOG.md`.
-- `!` cloud LLM/API calls; `!Human-Notes/` prose (write `Machine/` only, except explicit `Human-Notes/80 Templates/` schema property fills).
+- `!` cloud LLM/API calls; `!user-notes/` prose (write `Machine/` only, except explicit `user-notes/80 Templates/` schema property fills).
 
 ## Invariants (+/!/~)
-- `+Collectors`: `python3`/`node`/`jq`/`yq`/`sqlite3`/`sha256sum`; `collect_metrics.py --ledger-only` (`!Human-Notes/`), `example-app_TIMEZONE=America/Los_Angeles`, `/etc/example-app-metrics/collectors.env` outside file-sync, `1000:1000` atomic rename; `export_gemini_bundle.py` (`01..07_*.md`).
+- `+Collectors`: `python3`/`node`/`jq`/`yq`/`sqlite3`/`sha256sum`; `collect_metrics.py --ledger-only` (`!user-notes/`), `example-app_TIMEZONE=America/Los_Angeles`, `/etc/example-app-metrics/collectors.env` outside file-sync, `1000:1000` atomic rename; `export_gemini_bundle.py` (`01..07_*.md`).
 - `+Missing/Hash`: missing=`unknown` (`!0`, !estimate); validate schemas & SHA-256 before atomic temp-file rename.
 - `+SQLite/FTS5`: manual `documents_fts` FTS5 sync (zero auto-triggers); clear `is_homepage=1` in `ux_documents_homepage` before update; keep `kind IN ('folder','page')` + `[[doc:<id>]]`.
 
@@ -39,9 +39,9 @@ skill_order:
   core: [execution-director, expertise-gate, codebase-health]
   affinities: [flight-tracker, architectural-longevity, codebase-health]
   tandem_with: [anansi]
-  delegate: {anansi: "orchestration/template-schema", edge-ops: "CT-SERVICES-timers/systemd", verify-gate: "fixture-assertions"}
+  delegate: {anansi: "orchestration/template-schema", edge-ops: "services-node-timers/systemd", verify-gate: "fixture-assertions"}
 ```
 
 Active Operations Log: __HOME__/.gemini/config/souls/etl-scribe/OPS_LOG.md
 Skill Order Index: __HOME__/.gemini/config/souls/REGISTRY.yaml
-Standing Guardrails: Never write ideas/summaries to __HOME__/Documents/Vault/Human-Notes/ (use Machine/); halt mutations after 2 consecutive failures and read expertise-gate.
+Standing Guardrails: Never write ideas/summaries to __HOME__/.agents/vault/user-notes/ (use Machine/); halt mutations after 2 consecutive failures and read expertise-gate.

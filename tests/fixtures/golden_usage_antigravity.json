@@ -1,0 +1,117 @@
+{
+  "last_push": null,
+  "host_name": "selftest-node",
+  "total_conversations": 1,
+  "total_calls": 2,
+  "total_tokens": 115250,
+  "family_totals": {
+    "CARBON": 0,
+    "NEON": 0,
+    "HELIUM": 0,
+    "HYDROGEN": 0,
+    "ARGON": 0,
+    "CLAUDE": 115250,
+    "FLASH": 0,
+    "LOCAL": 0,
+    "OPENAI": 0,
+    "GEMINI": 0,
+    "OTHER": 0
+  },
+  "recent_family_totals": {
+    "CARBON": 0,
+    "NEON": 0,
+    "HELIUM": 0,
+    "HYDROGEN": 0,
+    "ARGON": 0,
+    "CLAUDE": 115250,
+    "FLASH": 0,
+    "LOCAL": 0,
+    "OPENAI": 0,
+    "GEMINI": 0,
+    "OTHER": 0
+  },
+  "model_stats": [
+    {
+      "model": "claude-sonnet-4",
+      "family": "CLAUDE",
+      "calls": 2,
+      "tokens": 115250,
+      "avg_context": 57250,
+      "peak_context": 92500,
+      "share_pct": 100.0
+    }
+  ],
+  "nodes": [
+    {
+      "name": "selftest-node",
+      "source": "local",
+      "total_conversations": 1,
+      "total_calls": 2,
+      "total_tokens": 115250,
+      "status": "online"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "conv-test-1",
+      "title": "Check glide path",
+      "host": "selftest-node",
+      "model": "claude-sonnet-4",
+      "family": "CLAUDE",
+      "call_count": 2,
+      "total_tokens": 115250,
+      "peak_context": 92500,
+      "last_context": 92500,
+      "updated_at": "2026-12-25T01:00:10Z",
+      "is_subagent": false,
+      "spark": [
+        22000,
+        92500
+      ]
+    }
+  ],
+  "models": [
+    "claude-sonnet-4"
+  ],
+  "model_catalog": [
+    "CARBON",
+    "NEON",
+    "HELIUM",
+    "HYDROGEN",
+    "ARGON",
+    "CLAUDE",
+    "FLASH",
+    "LOCAL",
+    "OPENAI",
+    "GEMINI",
+    "OTHER"
+  ],
+  "rubric_v2": {
+    "version": "2.0",
+    "score": 48,
+    "grade": "F",
+    "s1_rate_pct": 0.0,
+    "median_t_task": 115250,
+    "lean_call_rate_pct": 50.0,
+    "lock_breaches_total": 1,
+    "lock_breaches_24h": 1,
+    "standard_lock_limit": 85000,
+    "hydrogen_lock_limit": 120000,
+    "subagent_cap_limit": 110000,
+    "glide_path": {
+      "quota_used_pct": 2.3
+    },
+    "anti_cobra_flags": {
+      "SALAMI_SLICE": false,
+      "STARVATION_LOOP": false,
+      "SHUTTLE_TAX": false,
+      "THRUST_HOARDING": false
+    },
+    "three_tier": {
+      "neon_shard_flights": 0,
+      "helium_leaf_flights": 0,
+      "depth2_compliant_pct": 100.0,
+      "subagent_over_110k": 0
+    }
+  }
+}

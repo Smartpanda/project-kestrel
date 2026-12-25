@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "assetCount": 10,
+  "totalBytes": 1760920,
+  "assets": {
+    "ui-tick": {
+      "file": "ui-tick.wav",
+      "source": "helios-raw/ui-tick.wav",
+      "sha256": "f5d41aeea9c796a1ee1f9848d3de68eb7087a6fdcd75ba7853acd9f54cb70caa",
+      "bytes": 5940,
+      "durationSec": 0.0307,
+      "sampleRate": 48000,
+      "channels": 2,
+      "peakDb": -10.0,
+      "rmsDb": -24.82,
+      "loop": false
+    },
+    "ui-press": {
+      "file": "ui-press.wav",
+      "source": "helios-raw/ui-press.wav",
+      "sha256": "60e215abbc58d4f318314d8ed29ec456eb6c60b0e1bdae7490a1ca62725c05d8",
+      "bytes": 18856,
+      "durationSec": 0.098,
+      "sampleRate": 48000,
+      "channels": 2,
+      "peakDb": -7.5,
+      "rmsDb": -23.51,
+      "loop": false
+    },
+    "ui-detent": {
+      "file": "ui-detent.wav",
+      "source": "helios-raw/ui-detent.wav",
+      "sha256": "fbc7083209329942fa0c8ec493341965a377a772372a1745b4b750bf2867dc77",
+      "bytes": 23932,
+      "durationSec": 0.1244,
+      "sampleRate": 48000,
+      "channels": 2,
+      "peakDb": -8.5,
+      "rmsDb": -30.18,
+      "loop": false
+    },
+    "ui-latch-on": {
+      "file": "ui-latch-on.wav",
+      "source": "helios-raw/ui-latch-on.wav",
+      "sha256": "98ec7fa8843259bf362e57010f6222d47fa7f7fd140d3b7bf60ca0855c06cafb",
+      "bytes": 46312,
+      "durationSec": 0.241,
+      "sampleRate": 48000,
+      "channels": 2,
+      "peakDb": -8.0,
+      "rmsDb": -27.89,
+      "loop": false
+    },
+    "ui-latch-off": {
+      "file": "ui-latch-off.wav",
+      "source": "helios-raw/ui-latch-off.wav",
+      "sha256": "f545a690c62d180334f544963ed38a49fe904e8dfff668f96066efa5a5924ca5",
+      "bytes": 48120,
+      "durationSec": 0.2504,
+      "sampleRate": 48000,
+      "channels": 2,
+      "peakDb": -8.0,
+      "rmsDb": -26.82,
+      "loop": false
+    },
+    "state-thinking": {
+      "file": "state-thinking.wav",
+      "source": "helios-raw/state-thinking.wav",
+      "sha256": "661d91c7640ab3a54148718a88186c14d0604fca9cf0776c360ea5741b678083",
+      "bytes": 102484,
+      "durationSec": 0.5335,
+      "sampleRate": 48000,
+      "channels": 2,
+      "peakDb": -7.5,
+      "rmsDb": -29.28,
+      "loop": false
+    },
+    "state-executing": {
+      "file": "state-executing.wav",
+      "source": "helios-raw/state-executing.wav",
+      "sha256": "31284ebb5ceba3472489eada2c989c7a3acfb537372473cf9c7a96e8501be02a",
+      "bytes": 252988,
+      "durationSec": 1.3174,
+      "sampleRate": 48000,
+      "channels": 2,
+      "peakDb": -6.5,
+      "rmsDb": -21.14,
+      "loop": false
+    },
+    "state-subagent": {
+      "file": "state-subagent.wav",
+      "source": "helios-raw/state-subagent.wav",
+      "sha256": "d827040e42bd6a7b6f34585761e1b371a50d9383ecac93d385977eb85408fa8a",
+      "bytes": 167800,
+      "durationSec": 0.8737,
+      "sampleRate": 48000,
+      "channels": 2,
+      "peakDb": -7.0,
+      "rmsDb": -17.05,
+      "loop": false
+    },
+    "drone-bed-mid": {
+      "file": "drone-bed-mid.wav",
+      "source": "helios-raw/drone-bed-mid.wav",
+      "sha256": "069b4ac7683f9af9fe425cfd3c397c36d87c5d7c1b14f0d997601cad3313e9a7",
+      "bytes": 768044,
+      "durationSec": 8.0,
+      "sampleRate": 24000,
+      "channels": 2,
+      "peakDb": -4.0,
+      "rmsDb": -16.57,
+      "loop": true,
+      "fundamentalHz": 70.489,
+      "seamDelta": 0.000366
+    },
+    "drone-bed-sub": {
+      "file": "drone-bed-sub.wav",
+      "source": "helios-raw/drone-bed-sub.wav",
+      "sha256": "54eef7d99065cd4d2eddc8e3328bb17df6de5fc26657c4bc85e96531bff4c662",
+      "bytes": 326444,
+      "durationSec": 3.4,
+      "sampleRate": 24000,
+      "channels": 2,
+      "peakDb": -4.0,
+      "rmsDb": -15.52,
+      "loop": true,
+      "fundamentalHz": 46.382,
+      "seamDelta": 0.000214
+    }
+  }
+}

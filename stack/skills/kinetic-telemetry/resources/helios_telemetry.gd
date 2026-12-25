@@ -1,6 +1,6 @@
 class_name HeliosTelemetry
 extends RefCounted
-## Example Web Helios (Example Web x Evangelion UI x Hype) shared telemetry micro-kernel.
+## Sun Dog Helios (Sun Dog x Evangelion UI x Hype) shared telemetry micro-kernel.
 ## Zero allocations per draw call; frame-rate-independent exp smoothing; deterministic PRNG.
 
 const VOID := Color("050508")

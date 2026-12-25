@@ -7,6 +7,7 @@ import argparse
 import collections
 import contextlib
 import glob
+import html
 import http.server
 import json
 import math
@@ -22,16 +23,41 @@ import threading
 import time
 import urllib.error
 import urllib.parse
-from typing import Any
+from typing import Any, Iterable
 
 _SERVER_DIR = pathlib.Path(__file__).resolve().parent
 if str(_SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(_SERVER_DIR))
 
-from token_lab_engine import MODEL_CATALOG, TokenLabEngine, classify_model  # noqa: E402
+from adapters.antigravity import ANTIGRAVITY_ROOTS  # noqa: E402
+from security import (  # noqa: E402
+    SNIPPETS_COOKIE,
+    PAIRING_COOKIE,
+    PairRateLimiter,
+    build_session_cookie,
+    build_snippets_cookie,
+    check_session_cookie,
+    check_token,
+    client_ip,
+    extract_bearer_token,
+    is_allowed_host,
+    is_https_request,
+    is_loopback_host,
+    is_public_path,
+    is_remote_request,
+    is_same_origin,
+    load_or_create_token,
+    normalize_allowed_hosts,
+    parse_cookies,
+    read_existing_token,
+    redact_payload,
+)
+from alerts import AlertDispatcher  # noqa: E402
+import model_catalog  # noqa: E402
+from token_lab_engine import MODEL_CATALOG, TokenLabEngine  # noqa: E402
 
 VALID_STATES = frozenset({"IDLE", "THINKING", "EXECUTING", "SUBAGENT", "COMPLETE"})
-VALID_MODEL_TIERS = MODEL_CATALOG
+VALID_MODEL_TIERS = model_catalog.FAMILY_IDS
 MAX_PUSH_BODY_BYTES = 16 * 1024 * 1024
 ALLOWED_TOY_MIME = {
     ".html": "text/html; charset=utf-8",
@@ -39,7 +65,12 @@ ALLOWED_TOY_MIME = {
     ".css": "text/css; charset=utf-8",
     ".json": "application/json; charset=utf-8",
 }
+ALLOWED_SFX_MIME = {
+    ".wav": "audio/wav",
+    ".json": "application/json; charset=utf-8",
+}
 PENDING_SPAWN_TTL_S = 25.0
+SUBAGENT_PARENT_TTL_MS = 2 * 60 * 1000
 SUBAGENT_TTL_S = 150.0
 MAIN_ACTIVE_TTL_MS = 150_000
 MAIN_SUBAGENT_ORPHAN_TTL_MS = 45_000
@@ -70,14 +101,13 @@ BASE_DIR = pathlib.Path(__file__).resolve().parent
 INDEX_PATH = BASE_DIR / "index.html"
 TOKEN_LAB_CSS_PATH = BASE_DIR / "token-lab-ui.css"
 TOKEN_LAB_JS_PATH = BASE_DIR / "token-lab-ui.js"
+MANIFEST_PATH = BASE_DIR / "manifest.webmanifest"
+SW_PATH = BASE_DIR / "sw.js"
+ICONS_DIR = BASE_DIR / "icons"
+SFX_DIR = BASE_DIR / "sfx"
 TOYS_DIR = BASE_DIR / "toys"
 RUN_DIR = pathlib.Path(os.environ.get("KESTREL_RUN_DIR", "").strip() or (BASE_DIR / ".run")).expanduser()
 
-POSSIBLE_ROOTS = (
-    os.path.expanduser("~/.gemini/antigravity"),
-    os.path.expanduser("~/.gemini/antigravity-obsidian"),
-    os.path.expanduser("~/.gemini/antigravity-cli"),
-)
 TRANSCRIPT_GLOB = os.path.expanduser(
     "~/.gemini/antigravity*/brain/*/.system_generated/logs/transcript.jsonl"
 )
@@ -142,7 +172,7 @@ def _load_summary_metadata() -> tuple[dict[str, str], set[str], dict[str, str]]:
     titles: dict[str, str] = {}
     subagent_ids: set[str] = set()
     parent_map: dict[str, str] = {}
-    for root in POSSIBLE_ROOTS:
+    for root in ANTIGRAVITY_ROOTS:
         db_path = os.path.join(root, "conversation_summaries.db")
         if not os.path.isfile(db_path):
             continue
@@ -265,7 +295,7 @@ def discover_local_chats(limit: int = DISCOVERY_LIMIT) -> list[dict[str, Any]]:
             continue
         seen.add(conv_id)
         title = titles.get(conv_id) or first_prompt or conv_id[:8]
-        quota_pct = round(min(100.0, (ctx_tokens / 85_000.0) * 100.0), 1)
+        quota_pct = round(min(100.0, (ctx_tokens / float(model_catalog.lock_for("CARBON", False))) * 100.0), 1)
         results.append(
             {
                 "id": conv_id[:120],
@@ -306,11 +336,8 @@ def _make_idle_event(
 
 
 def classify_model_tier(model_str: str, default_tier: str = "CARBON") -> str:
-    """Map model string case-insensitively to the 9-tier Project Kestrel catalog."""
-    low = str(model_str or "").strip().lower()
-    if not low:
-        return default_tier if default_tier in VALID_MODEL_TIERS else "OTHER"
-    return classify_model(model_str, default=default_tier)
+    """Map model string case-insensitively to the Project Kestrel model catalog."""
+    return model_catalog.classify(model_str, fallback=default_tier)
 
 
 def _ui_version() -> str:
@@ -330,8 +357,14 @@ class EventHub:
         discover_on_init: bool = True,
         chats_emit_interval_s: float = CHATS_EMIT_INTERVAL_S,
         complete_hold_s: float = COMPLETE_HOLD_S,
+        alerts: AlertDispatcher | None = None,
     ) -> None:
         self._lock = threading.Lock()
+        self._alerts: AlertDispatcher = (
+            alerts if alerts is not None else AlertDispatcher.from_env()
+        )
+        self._alert_state: dict[str, dict[str, bool]] = {}
+        self._last_subagent_finish_ts: int | None = None
         self._started_at = time.monotonic()
         self._seq = 0
         self._events_received = 0
@@ -998,12 +1031,15 @@ class EventHub:
         now_s = time.monotonic()
         chats_payload: dict[str, Any] | None = None
         emit_telemetry = False
+        pending_alerts: list[dict[str, Any]] = []
 
-        with self._lock:
-            self._seq += 1
-            self._events_received += 1
-
-            if is_subagent:
+        if is_subagent:
+            sub_result: dict[str, Any]
+            sub_subscribers: list[queue.Queue[tuple[str, dict[str, Any]] | None]] = []
+            sub_forwarded: dict[str, Any] | None = None
+            with self._lock:
+                self._seq += 1
+                self._events_received += 1
                 # Resolve parent chat without ever polluting self._chats with the subagent.
                 resolved_parent = parent_cid_in
                 if not resolved_parent and conversation_id:
@@ -1016,7 +1052,7 @@ class EventHub:
                     recent_sub_parent = ""
                     recent_sub_ts = -1
                     for pid, pchat in self._chats.items():
-                        if pchat.get("state") == "SUBAGENT" and (now_ms - int(pchat.get("updated_ts", 0))) <= 120_000:
+                        if pchat.get("state") == "SUBAGENT" and (now_ms - int(pchat.get("updated_ts", 0))) <= SUBAGENT_PARENT_TTL_MS:
                             uts = int(pchat.get("updated_ts", 0))
                             if uts > recent_sub_ts:
                                 recent_sub_ts = uts
@@ -1052,22 +1088,47 @@ class EventHub:
                     },
                 )
                 if hook_event == "Stop" or (state in ("COMPLETE", "IDLE") and hook_event != "SessionStart"):
+                    popped_sub: dict[str, Any] | None = None
                     if conversation_id:
-                        self._subagents.pop(conversation_id, None)
+                        popped_sub = self._subagents.pop(conversation_id, None)
                         pstate["active_children"].discard(conversation_id)
                     pstate["pending_spawns"] = max(0, int(pstate["pending_spawns"]) - 1)
                     pstate["last_sub_ts"] = now_s
+                    self._last_subagent_finish_ts = now_ms
+                    spawn_ms = (
+                        int(popped_sub.get("spawn_ts_ms") or now_ms)
+                        if popped_sub
+                        else now_ms
+                    )
+                    duration_ms = max(0, now_ms - spawn_ms)
+                    sub_family = (
+                        str(popped_sub.get("tier") or "")
+                        if popped_sub and popped_sub.get("tier")
+                        else (incoming_tier or model_catalog.classify(incoming_model, "HELIUM"))
+                    )
+                    pending_alerts.append(
+                        {
+                            "kind": "subagent_finish",
+                            "cid": conversation_id,
+                            "parent_id": resolved_parent,
+                            "duration_ms": duration_ms,
+                            "final_ctx": context_tokens,
+                            "context_tokens": context_tokens,
+                            "lock_limit": int(model_catalog.lock_for(sub_family, True)),
+                            "family": sub_family,
+                            "title": chat_title
+                            or (str(popped_sub.get("label") or "") if popped_sub else ""),
+                            "ts": now_ms,
+                        }
+                    )
                     chats_payload = self._chats_sse_payload_locked()
                     child_event["agents"] = chats_payload["agents"]
                     self._cancel_chats_timer_locked()
                     self._chats_dirty = False
                     self._last_chats_emit_at = now_s
-                    subscribers = list(self._subscribers)
-                    for q in subscribers:
-                        self._enqueue_latest(q, ("chats", chats_payload))
-                    return child_event, 0
-
-                if state in ("THINKING", "EXECUTING", "SUBAGENT") or hook_event in (
+                    sub_subscribers = list(self._subscribers)
+                    sub_result = child_event
+                elif state in ("THINKING", "EXECUTING", "SUBAGENT") or hook_event in (
                     "SessionStart",
                     "PreInvocation",
                     "PreToolUse",
@@ -1116,6 +1177,11 @@ class EventHub:
                             "label": child_label,
                             "state": child_state,
                             "tool": tool,
+                            "spawn_ts_ms": (
+                                int(existing_sub.get("spawn_ts_ms", now_ms))
+                                if existing_sub
+                                else now_ms
+                            ),
                             "updated_ms": now_ms,
                             "updated_mono": now_s,
                         }
@@ -1176,18 +1242,29 @@ class EventHub:
                             "agents": agents_summary,
                         }
                     self._sync_complete_idle_timer_locked(agents_summary, reset=False)
-                    subscribers = list(self._subscribers)
+                    sub_subscribers = list(self._subscribers)
+                    sub_forwarded = forwarded_event
+                    sub_result = forwarded_event
                 else:
                     child_event["agents"] = self._agents_summary_locked(now_s, now_ms)
                     self._sync_complete_idle_timer_locked(child_event["agents"], reset=False)
                     return child_event, 0
 
-                for q in subscribers:
-                    if emit_telemetry:
-                        self._enqueue_latest(q, ("telemetry", forwarded_event))
-                    if chats_payload is not None:
-                        self._enqueue_latest(q, ("chats", chats_payload))
-                return forwarded_event, len(subscribers) if emit_telemetry else 0
+            for q in sub_subscribers:
+                if emit_telemetry and sub_forwarded is not None:
+                    self._enqueue_latest(q, ("telemetry", sub_forwarded))
+                if chats_payload is not None:
+                    self._enqueue_latest(q, ("chats", chats_payload))
+            for alert in pending_alerts:
+                self._alerts.enqueue(alert)
+                public_alert = self._alerts.sanitize_public(alert)
+                for q in sub_subscribers:
+                    self._enqueue_latest(q, ("alert", public_alert))
+            return sub_result, len(sub_subscribers) if emit_telemetry else 0
+
+        with self._lock:
+            self._seq += 1
+            self._events_received += 1
 
             existing_chat = (
                 self._chats.get(conversation_id) if conversation_id else None
@@ -1343,6 +1420,41 @@ class EventHub:
             self._last_event_mono = now_s
 
             if conversation_id:
+                prev_ctx = (
+                    int(existing_chat.get("context_tokens", 0) or 0)
+                    if existing_chat is not None
+                    else 0
+                )
+                approach_gate = int(model_catalog.GATES["approach"])
+                lock_gate = int(model_catalog.lock_for(effective_tier, False))
+                gates = (("approach", approach_gate), ("lock", lock_gate))
+                armed = self._alert_state.setdefault(conversation_id, {})
+                for gate_key, gate_val in gates:
+                    if effective_ctx < gate_val * 0.92:
+                        armed[gate_key] = True
+                crossed = [
+                    (gate_key, gate_val)
+                    for gate_key, gate_val in gates
+                    if armed.get(gate_key, True) and prev_ctx < gate_val <= effective_ctx
+                ]
+                if crossed:
+                    for gate_key, _ in crossed:
+                        armed[gate_key] = False
+                    top_key, top_val = max(crossed, key=lambda kv: kv[1])
+                    pending_alerts.append(
+                        {
+                            "kind": "gate",
+                            "gate": top_key,
+                            "cid": conversation_id,
+                            "family": effective_tier,
+                            "context_tokens": effective_ctx,
+                            "lock_limit": lock_gate,
+                            "gate_tokens": top_val,
+                            "title": effective_title,
+                            "ts": now_ms,
+                        }
+                    )
+
                 if existing_chat is None:
                     existing_chat = {
                         "id": conversation_id,
@@ -1438,6 +1550,11 @@ class EventHub:
                 self._enqueue_latest(q, ("telemetry", event))
             if chats_payload is not None:
                 self._enqueue_latest(q, ("chats", chats_payload))
+        for alert in pending_alerts:
+            self._alerts.enqueue(alert)
+            public_alert = self._alerts.sanitize_public(alert)
+            for q in subscribers:
+                self._enqueue_latest(q, ("alert", public_alert))
 
         return event, len(subscribers) if emit_telemetry else 0
 
@@ -1505,6 +1622,82 @@ class EventHub:
                 "stalled": stalled,
             }
 
+    def alert_stats(self) -> dict[str, Any]:
+        return self._alerts.stats()
+
+    def glance_snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            now_s = time.monotonic()
+            now_ms = int(time.time() * 1000)
+            agents_summary = self._agents_summary_locked(now_s, now_ms)
+            pin = self._pin_obj_locked()
+            active_id = (
+                pin.get("pinned_id")
+                if (pin.get("mode") == "pinned" and pin.get("pinned_id"))
+                else pin.get("active_id")
+            )
+            chat = self._chats.get(active_id) if active_id else None
+            cur = dict(self._current)
+            cid = _clean_single_line(active_id or cur.get("conversation_id") or "", 64)
+            raw_title = (
+                (chat.get("title") if chat is not None else None)
+                or cur.get("chat_title")
+                or pin.get("active_title")
+                or ""
+            )
+            title = _clean_single_line(raw_title, 80)
+            raw_model = str((chat.get("model") if chat is not None else "") or cur.get("model") or "")
+            raw_tier = str((chat.get("tier") if chat is not None else "") or cur.get("tier") or "")
+            if raw_model:
+                family = model_catalog.classify(raw_model, fallback=raw_tier or "OTHER")
+            else:
+                family = raw_tier if raw_tier in model_catalog.FAMILY_IDS else "OTHER"
+            chat_ctx = int(chat.get("context_tokens") or 0) if chat is not None else 0
+            cur_ctx = int(cur.get("context_tokens") or 0)
+            ctx = chat_ctx if chat_ctx > 0 else cur_ctx
+            lock = int(model_catalog.lock_for(family))
+            window = model_catalog.window_for(family)
+            pct = round((ctx / lock) * 100.0, 1) if lock > 0 else 0.0
+            approach = int(model_catalog.GATES["approach"])
+            hard = max(lock, int(model_catalog.GATES["subagent_cap"]))
+            if hard <= lock:
+                hard = int(round(lock * 1.15))
+            if ctx >= hard:
+                gate = "hard"
+            elif ctx >= lock:
+                gate = "lock"
+            elif ctx >= approach:
+                gate = "approach"
+            else:
+                gate = "ok"
+            active_subs = int(agents_summary.get("running_subagents", 0))
+            last_finish_ts = self._last_subagent_finish_ts
+        raw_alerts = self.alert_stats()
+        alerts = {
+            "sent": int(raw_alerts.get("sent", 0)),
+            "failed": int(raw_alerts.get("failed", 0)),
+            "last_ts": raw_alerts.get("last_ts"),
+        }
+        return {
+            "v": 1,
+            "ts": now_ms,
+            "main": {
+                "cid": cid,
+                "title": title,
+                "family": family,
+                "ctx": ctx,
+                "lock": lock,
+                "window": window,
+                "pct": pct,
+                "gate": gate,
+            },
+            "subagents": {
+                "active": active_subs,
+                "last_finish_ts": last_finish_ts,
+            },
+            "alerts": alerts,
+        }
+
     def close(self) -> None:
         with self._lock:
             self._closed = True
@@ -1514,6 +1707,7 @@ class EventHub:
             subscribers = list(self._subscribers)
         for q in subscribers:
             self._enqueue_latest(q, None)
+        self._alerts.close()
 
 
 class KestrelHTTPServer(http.server.ThreadingHTTPServer):
@@ -1526,9 +1720,25 @@ class KestrelHTTPServer(http.server.ThreadingHTTPServer):
         handler_cls: type[http.server.BaseHTTPRequestHandler],
         hub: EventHub,
         engine: TokenLabEngine | None = None,
+        *,
+        remote_mode: bool = False,
+        allowed_hosts: Iterable[str] = (),
+        pairing_token: str | None = None,
+        run_dir: pathlib.Path | None = None,
     ) -> None:
         self.hub = hub
-        self.engine = engine if engine is not None else TokenLabEngine(run_dir=RUN_DIR, toys_dir=TOYS_DIR)
+        self.run_dir = pathlib.Path(run_dir) if run_dir is not None else RUN_DIR
+        self.engine = engine if engine is not None else TokenLabEngine(run_dir=self.run_dir, toys_dir=TOYS_DIR)
+        self.bind_host = str(server_address[0])
+        self.remote_mode = bool(remote_mode) or not is_loopback_host(self.bind_host)
+        self.allowed_hosts = normalize_allowed_hosts(allowed_hosts)
+        if pairing_token is not None:
+            self.pairing_token = str(pairing_token).strip()
+        elif self.remote_mode:
+            self.pairing_token = load_or_create_token(self.run_dir)
+        else:
+            self.pairing_token = read_existing_token(self.run_dir)
+        self.pair_limiter = PairRateLimiter()
         super().__init__(server_address, handler_cls)
 
 
@@ -1540,20 +1750,141 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
         # Suppress noisy per-request access logs; explicit lifecycle logs go to stderr.
         return
 
-    def _send_cors_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
-
-    def _send_json(self, status: int, data: dict[str, Any]) -> None:
+    def _send_json(
+        self,
+        status: int,
+        data: dict[str, Any],
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> None:
         body = json.dumps(data, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
-        self._send_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
+        for key, val in extra_headers or ():
+            self.send_header(key, val)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _send_html(
+        self,
+        status: int,
+        html_body: str,
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> None:
+        body = html_body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        for key, val in extra_headers or ():
+            self.send_header(key, val)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _is_authenticated(self, path: str) -> tuple[bool, bool]:
+        """Return (is_authenticated, used_bearer)."""
+        bearer = extract_bearer_token(self.headers)
+        if bearer:
+            if check_token(self.server.pairing_token, bearer):
+                return True, True
+            if path == "/api/push":
+                push_tok = os.environ.get("KESTREL_PUSH_TOKEN", "").strip()
+                if check_token(push_tok, bearer):
+                    return True, True
+        cookies = parse_cookies(self.headers.get("Cookie", ""))
+        sess = cookies.get(PAIRING_COOKIE, "")
+        if sess and check_session_cookie(self.server.pairing_token, sess):
+            return True, False
+        return False, False
+
+    def _redaction_flags(self) -> tuple[bool, bool]:
+        remote = is_remote_request(self)
+        cookies = parse_cookies(self.headers.get("Cookie", ""))
+        show_snippets = cookies.get(SNIPPETS_COOKIE) == "1"
+        return remote, show_snippets
+
+    def _guard(self, method: str, path: str) -> bool:
+        """Enforce Host allowlist, same-origin CSRF checks, and remote auth."""
+        host_hdr = str(self.headers.get("Host") or "").strip()
+        bind_port = int(self.server.server_address[1])
+        if not is_allowed_host(host_hdr, self.server.bind_host, bind_port, self.server.allowed_hosts):
+            self._send_json(421, {"ok": False, "error": "Invalid Host header."})
+            return False
+
+        sec_fetch = str(self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec_fetch == "cross-site":
+            self._send_json(403, {"ok": False, "error": "Cross-site requests forbidden."})
+            return False
+
+        origin = self.headers.get("Origin")
+        is_https = is_https_request(self.headers)
+        if origin is not None and not is_same_origin(origin, host_hdr, is_https=is_https):
+            self._send_json(403, {"ok": False, "error": "Cross-origin requests forbidden."})
+            return False
+
+        if not self.server.remote_mode:
+            return True
+
+        authed, used_bearer = self._is_authenticated(path)
+        if is_public_path(path):
+            return True
+
+        if not authed:
+            self._send_json(
+                401,
+                {"ok": False, "error": "Unauthorized. Pair this device via kestrel.py pair."},
+                extra_headers=[("WWW-Authenticate", 'Bearer realm="kestrel"')],
+            )
+            return False
+
+        if method == "POST" and origin is None and not used_bearer:
+            self._send_json(403, {"ok": False, "error": "POST requires same-origin Origin or Bearer token."})
+            return False
+
+        return True
+
+    def _serve_pair(self, qs: dict[str, list[str]]) -> None:
+        ip = client_ip(self)
+        wait_s = self.server.pair_limiter.remaining_backoff(ip)
+        if wait_s > 0:
+            retry_after = str(max(1, math.ceil(wait_s)))
+            self._send_html(
+                429,
+                "<!doctype html><meta charset=utf-8><title>Kestrel Pairing</title>"
+                "<body style='background:#09090b;color:#f6efe9;font-family:monospace;padding:2rem'>"
+                "<h1>Too Many Attempts</h1>"
+                f"<p>Pairing rate-limited. Wait {html.escape(retry_after)}s and try again.</p>"
+                "</body>",
+                extra_headers=[("Retry-After", retry_after)],
+            )
+            return
+
+        supplied = (qs.get("token") or [""])[0].strip()
+        if not check_token(self.server.pairing_token, supplied):
+            backoff = self.server.pair_limiter.record_failure(ip)
+            extra = [("Retry-After", str(max(1, math.ceil(backoff))))] if backoff > 0 else None
+            self._send_html(
+                401,
+                "<!doctype html><meta charset=utf-8><title>Kestrel Pairing Failed</title>"
+                "<body style='background:#09090b;color:#f6efe9;font-family:monospace;padding:2rem'>"
+                "<h1>401 — Pairing Rejected</h1>"
+                "<p>Invalid or missing pairing token. Generate a valid link with "
+                "<code>python3 app/kestrel.py pair</code>.</p>"
+                "</body>",
+                extra_headers=extra,
+            )
+            return
+
+        self.server.pair_limiter.reset(ip)
+        cookie = build_session_cookie(self.server.pairing_token, secure=is_https_request(self.headers))
+        self.send_response(302)
+        self.send_header("Location", "/")
+        self.send_header("Set-Cookie", cookie)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _read_json_body(self, max_bytes: int = MAX_BODY_BYTES) -> dict[str, Any] | None:
         raw_length = self.headers.get("Content-Length")
@@ -1585,17 +1916,20 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
         return payload
 
     def do_OPTIONS(self) -> None:
+        path = urllib.parse.urlsplit(self.path).path
+        if not self._guard("OPTIONS", path):
+            return
         self.send_response(204)
-        self._send_cors_headers()
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def do_GET(self) -> None:
+    def do_HEAD(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
-        path = parsed.path
-        qs = urllib.parse.parse_qs(parsed.query)
+        path = parsed.path or "/"
+        if not self._guard("HEAD", path):
+            return
 
-        if path in ("/", "/index.html", "/lab"):
+        if path in ("/", "/index.html"):
             self._serve_index()
             return
         if path == "/token-lab-ui.css":
@@ -1603,6 +1937,18 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/token-lab-ui.js":
             self._serve_static_file(TOKEN_LAB_JS_PATH, "application/javascript; charset=utf-8")
+            return
+        if path == "/manifest.webmanifest":
+            self._serve_static_file(MANIFEST_PATH, "application/manifest+json; charset=utf-8")
+            return
+        if path == "/sw.js":
+            self._serve_sw()
+            return
+        if path.startswith("/icons/"):
+            self._serve_icon_file(path[len("/icons/") :])
+            return
+        if path.startswith("/sfx/"):
+            self._serve_sfx_file(path[len("/sfx/") :])
             return
         if path == "/toys" or path.startswith("/toys/"):
             rel = "index.html" if path in ("/toys", "/toys/") else path[len("/toys/") :]
@@ -1612,10 +1958,73 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             self._serve_favicon()
             return
         if path == "/health":
+            if self.server.remote_mode:
+                authed, _ = self._is_authenticated(path)
+                if not authed:
+                    self._send_json(200, {"ok": True})
+                    return
+            self._send_json(200, self.server.hub.health())
+            return
+        if path in ("/pair", "/stream", "/chats") or path.startswith("/api/"):
+            self._send_json(
+                405,
+                {"ok": False, "error": "Method not allowed."},
+                extra_headers=[("Allow", "GET")],
+            )
+            return
+
+        self._send_json(404, {"ok": False, "error": "Not found."})
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+        if not self._guard("GET", path):
+            return
+
+        if path == "/pair":
+            self._serve_pair(qs)
+            return
+        if path in ("/", "/index.html", "/lab"):
+            self._serve_index()
+            return
+        if path == "/token-lab-ui.css":
+            self._serve_static_file(TOKEN_LAB_CSS_PATH, "text/css; charset=utf-8")
+            return
+        if path == "/token-lab-ui.js":
+            self._serve_static_file(TOKEN_LAB_JS_PATH, "application/javascript; charset=utf-8")
+            return
+        if path == "/manifest.webmanifest":
+            self._serve_static_file(MANIFEST_PATH, "application/manifest+json; charset=utf-8")
+            return
+        if path == "/sw.js":
+            self._serve_sw()
+            return
+        if path.startswith("/icons/"):
+            self._serve_icon_file(path[len("/icons/") :])
+            return
+        if path.startswith("/sfx/"):
+            self._serve_sfx_file(path[len("/sfx/") :])
+            return
+        if path == "/toys" or path.startswith("/toys/"):
+            rel = "index.html" if path in ("/toys", "/toys/") else path[len("/toys/") :]
+            self._serve_toy_file(rel)
+            return
+        if path in ("/favicon.ico", "/favicon.svg"):
+            self._serve_favicon()
+            return
+        if path == "/health":
+            if self.server.remote_mode:
+                authed, _ = self._is_authenticated(path)
+                if not authed:
+                    self._send_json(200, {"ok": True})
+                    return
             self._send_json(200, self.server.hub.health())
             return
         if path == "/chats":
-            self._send_json(200, self.server.hub.get_chats_payload(refresh=True))
+            remote, show_snippets = self._redaction_flags()
+            data = redact_payload(self.server.hub.get_chats_payload(refresh=True), remote, show_snippets)
+            self._send_json(200, data)
             return
         if path == "/stream":
             self._serve_sse()
@@ -1626,6 +2035,17 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             if conv_id and not data.get("ok", True):
                 self._send_json(404, data)
                 return
+            remote, show_snippets = self._redaction_flags()
+            self._send_json(200, redact_payload(data, remote, show_snippets))
+            return
+        if path == "/api/models":
+            self._send_json(200, model_catalog.as_public_dict())
+            return
+        if path == "/api/glance":
+            data = self.server.hub.glance_snapshot()
+            remote, show_snippets = self._redaction_flags()
+            if (self.server.remote_mode or remote) and not show_snippets:
+                data["main"]["title"] = ""
             self._send_json(200, data)
             return
         if path == "/api/quota":
@@ -1644,11 +2064,32 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urllib.parse.urlsplit(self.path).path
+        if not self._guard("POST", path):
+            return
+
+        if path == "/api/prefs":
+            payload = self._read_json_body()
+            if payload is None:
+                return
+            if not isinstance(payload, dict) or not isinstance(payload.get("show_snippets"), bool):
+                self._send_json(400, {"ok": False, "error": "Expected JSON object with boolean show_snippets."})
+                return
+            show = bool(payload["show_snippets"])
+            cookie = build_snippets_cookie(show, secure=is_https_request(self.headers))
+            self._send_json(
+                200,
+                {"ok": True, "show_snippets": show},
+                extra_headers=[("Set-Cookie", cookie)],
+            )
+            return
+
         if path == "/api/push":
             required_token = os.environ.get("KESTREL_PUSH_TOKEN", "").strip()
             if required_token:
-                auth_header = self.headers.get("Authorization", "")
-                if auth_header != f"Bearer {required_token}":
+                supplied = extract_bearer_token(self.headers)
+                push_ok = check_token(required_token, supplied)
+                pair_ok = self.server.remote_mode and check_token(self.server.pairing_token, supplied)
+                if not (push_ok or pair_ok):
                     self._send_json(401, {"ok": False, "error": "Unauthorized."})
                     return
             payload = self._read_json_body(max_bytes=MAX_PUSH_BODY_BYTES)
@@ -1690,12 +2131,12 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
 
     def _serve_favicon(self) -> None:
         self.send_response(200)
-        self._send_cors_headers()
         self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
         self.send_header("Cache-Control", "public, max-age=86400")
         self.send_header("Content-Length", str(len(FAVICON_SVG_BYTES)))
         self.end_headers()
-        self.wfile.write(FAVICON_SVG_BYTES)
+        if self.command != "HEAD":
+            self.wfile.write(FAVICON_SVG_BYTES)
 
     def _serve_static_file(self, file_path: pathlib.Path, content_type: str) -> None:
         if not file_path.is_file():
@@ -1707,12 +2148,55 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(500, {"ok": False, "error": f"Cannot read asset: {exc}"})
             return
         self.send_response(200)
-        self._send_cors_headers()
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
-        self.wfile.write(content)
+        if self.command != "HEAD":
+            self.wfile.write(content)
+
+    def _serve_sw(self) -> None:
+        if not SW_PATH.is_file():
+            self._send_json(404, {"ok": False, "error": "Not found."})
+            return
+        try:
+            text = SW_PATH.read_text(encoding="utf-8")
+        except OSError as exc:
+            self._send_json(500, {"ok": False, "error": f"Cannot read sw.js: {exc}"})
+            return
+        body = text.replace("__UI_VERSION__", _ui_version() or "0").encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/javascript; charset=utf-8")
+        self.send_header("Service-Worker-Allowed", "/")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _serve_icon_file(self, raw_rel: str) -> None:
+        decoded = urllib.parse.unquote(raw_rel or "").replace("\\", "/")
+        if (
+            not decoded
+            or decoded.startswith("/")
+            or "\x00" in decoded
+            or "/" in decoded
+            or ".." in decoded
+            or not decoded.lower().endswith(".png")
+        ):
+            self._send_json(404, {"ok": False, "error": "Not found."})
+            return
+        root = ICONS_DIR.resolve()
+        candidate = (root / decoded).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            self._send_json(404, {"ok": False, "error": "Not found."})
+            return
+        if candidate.suffix.lower() != ".png" or not candidate.is_file():
+            self._send_json(404, {"ok": False, "error": "Not found."})
+            return
+        self._serve_static_file(candidate, "image/png")
 
     def _serve_toy_file(self, raw_rel: str) -> None:
         decoded = urllib.parse.unquote(raw_rel or "").replace("\\", "/")
@@ -1738,6 +2222,107 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             return
         self._serve_static_file(candidate, mime)
 
+    @staticmethod
+    def _parse_byte_range(range_header: str, total: int) -> tuple[str, int, int]:
+        if not range_header:
+            return ("full", 0, max(0, total - 1))
+        stripped = range_header.strip()
+        if not stripped.lower().startswith("bytes="):
+            return ("full", 0, max(0, total - 1))
+        spec = stripped[6:]
+        if "," in spec:
+            return ("full", 0, max(0, total - 1))
+        if total <= 0 or "-" not in spec:
+            return ("unsatisfiable", 0, 0)
+        start_s, end_s = spec.strip().split("-", 1)
+        if not start_s and not end_s:
+            return ("unsatisfiable", 0, 0)
+        if start_s == "":
+            if not (end_s.isascii() and end_s.isdigit()):
+                return ("unsatisfiable", 0, 0)
+            suffix_len = int(end_s)
+            if suffix_len <= 0:
+                return ("unsatisfiable", 0, 0)
+            start = max(0, total - suffix_len)
+            return ("partial", start, total - 1)
+        if not (start_s.isascii() and start_s.isdigit()):
+            return ("unsatisfiable", 0, 0)
+        start = int(start_s)
+        if start >= total:
+            return ("unsatisfiable", 0, 0)
+        if end_s == "":
+            end = total - 1
+        else:
+            if not (end_s.isascii() and end_s.isdigit()):
+                return ("unsatisfiable", 0, 0)
+            end_raw = int(end_s)
+            if end_raw < start:
+                return ("unsatisfiable", 0, 0)
+            end = min(end_raw, total - 1)
+        return ("partial", start, end)
+
+    def _serve_sfx_file(self, raw_rel: str) -> None:
+        decoded = urllib.parse.unquote(raw_rel or "").replace("\\", "/")
+        if not decoded or decoded.startswith("/") or "\x00" in decoded:
+            self._send_json(403, {"ok": False, "error": "Forbidden path."})
+            return
+        parts = [p for p in decoded.split("/") if p]
+        if not parts or any(p.startswith(".") for p in parts):
+            self._send_json(403, {"ok": False, "error": "Forbidden path."})
+            return
+        root = SFX_DIR.resolve()
+        candidate = (root / decoded).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            self._send_json(403, {"ok": False, "error": "Forbidden path."})
+            return
+        if candidate.name.startswith("."):
+            self._send_json(403, {"ok": False, "error": "Forbidden path."})
+            return
+        mime = ALLOWED_SFX_MIME.get(candidate.suffix.lower())
+        if not mime:
+            self._send_json(403, {"ok": False, "error": "File type not permitted."})
+            return
+        if not candidate.is_file():
+            self._send_json(404, {"ok": False, "error": "Not found."})
+            return
+        try:
+            content = candidate.read_bytes()
+        except OSError as exc:
+            self._send_json(500, {"ok": False, "error": f"Cannot read sfx asset: {exc}"})
+            return
+        total = len(content)
+        range_hdr = self.headers.get("Range") or ""
+        mode, start, end = self._parse_byte_range(range_hdr, total)
+        if mode == "unsatisfiable":
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{total}")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if mode == "partial":
+            chunk = content[start : end + 1]
+            self.send_response(206)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+            self.send_header("Content-Length", str(len(chunk)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(chunk)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(total))
+        self.send_header("Cache-Control", "public, max-age=3600")
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(content)
+
     def _serve_index(self) -> None:
         try:
             content = INDEX_PATH.read_bytes()
@@ -1745,29 +2330,33 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(500, {"ok": False, "error": f"Cannot read index.html: {exc}"})
             return
 
+        catalog_json = json.dumps(model_catalog.as_public_dict(), separators=(",", ":")).encode("utf-8")
+        content = content.replace(b"/*__KESTREL_MODELS__*/null", catalog_json, 1)
+
         self.send_response(200)
-        self._send_cors_headers()
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
-        self.wfile.write(content)
+        if self.command != "HEAD":
+            self.wfile.write(content)
 
     def _serve_sse(self) -> None:
+        remote, show_snippets = self._redaction_flags()
         q, snapshot = self.server.hub.subscribe()
         try:
             self.send_response(200)
-            self._send_cors_headers()
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Connection", "keep-alive")
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
 
+            safe_snapshot = redact_payload(snapshot, remote, show_snippets)
             init_frame = (
                 "retry: 1500\n"
                 "event: snapshot\n"
-                f"data: {json.dumps(snapshot, separators=(',', ':'))}\n\n"
+                f"data: {json.dumps(safe_snapshot, separators=(',', ':'))}\n\n"
             ).encode("utf-8")
             self.wfile.write(init_frame)
             self.wfile.flush()
@@ -1784,9 +2373,10 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
                     break
 
                 event_name, data = msg
-                encoded = json.dumps(data, separators=(",", ":"))
+                safe_data = redact_payload(data, remote, show_snippets)
+                encoded = json.dumps(safe_data, separators=(",", ":"))
                 if event_name == "telemetry":
-                    frame = f"id: {data['seq']}\nevent: telemetry\ndata: {encoded}\n\n"
+                    frame = f"id: {safe_data['seq']}\nevent: telemetry\ndata: {encoded}\n\n"
                 else:
                     frame = f"event: {event_name}\ndata: {encoded}\n\n"
                 self.wfile.write(frame.encode("utf-8"))
@@ -1812,6 +2402,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=int(os.environ.get("KESTREL_HYPE_PORT", "4242")),
         help="Bind port (default: 4242 or $KESTREL_HYPE_PORT)",
+    )
+    parser.add_argument(
+        "--remote",
+        action="store_true",
+        default=os.environ.get("KESTREL_REMOTE", "").strip().lower() in ("1", "true", "yes"),
+        help="Enable remote access auth mode (env: KESTREL_REMOTE=1; auto-on for non-loopback --host).",
+    )
+    parser.add_argument(
+        "--allowed-host",
+        action="append",
+        default=[],
+        help="Additional allowed Host header value (repeatable; env: KESTREL_ALLOWED_HOSTS comma list).",
     )
     parser.add_argument(
         "--token-lab-upstream",
@@ -2345,7 +2947,18 @@ def main(argv: list[str] | None = None) -> int:
         toys_dir=TOYS_DIR,
         upstream_url=args.token_lab_upstream or None,
     )
-    server = KestrelHTTPServer((args.host, args.port), TelemetryHandler, hub, engine=engine)
+    env_allowed = os.environ.get("KESTREL_ALLOWED_HOSTS", "")
+    allowed_hosts = normalize_allowed_hosts([env_allowed, *args.allowed_host])
+    remote_mode = bool(args.remote) or not is_loopback_host(args.host)
+    server = KestrelHTTPServer(
+        (args.host, args.port),
+        TelemetryHandler,
+        hub,
+        engine=engine,
+        remote_mode=remote_mode,
+        allowed_hosts=allowed_hosts,
+        run_dir=RUN_DIR,
+    )
     shutdown_started = threading.Event()
 
     def request_shutdown(signum: int, _frame: Any) -> None:
@@ -2359,8 +2972,9 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, request_shutdown)
 
     url = f"http://{args.host}:{args.port}"
+    mode_tag = "remote=on" if server.remote_mode else "remote=off"
     print(
-        f"[project-kestrel] listening on {url} (SSE: /stream, POST: /event, /pin, /api/push, GET: /chats, /health, /api/usage, /api/quota, /api/toys)",
+        f"[project-kestrel] listening on {url} ({mode_tag}, SSE: /stream, POST: /event, /pin, /api/push, /api/prefs, GET: /pair, /chats, /health, /api/glance, /api/models, /api/usage, /api/quota, /api/toys)",
         flush=True,
     )
 

@@ -1,0 +1,10 @@
+{"sessionId":"gem-stream-1","startTime":"2026-12-24T13:00:00Z","summary":"Initial Title"}
+{"id":"u1","timestamp":"2026-12-24T13:00:01Z","type":"user","content":"First prompt"}
+{"id":"g1","timestamp":"2026-12-24T13:00:05Z","type":"gemini","model":"gemini-2.5-pro","tokens":{"input":5000,"output":200,"cached":2000,"thoughts":80,"tool":0,"total":5280}}
+{"id":"u2","timestamp":"2026-12-24T13:00:09Z","type":"user","content":"Mistake prompt"}
+{"id":"g2","timestamp":"2026-12-24T13:00:12Z","type":"gemini","model":"gemini-2.5-pro","tokens":{"input":7000,"output":999,"cached":3000,"thoughts":50,"tool":0,"total":8049}}
+{"$rewindTo":"g1"}
+{"$set":{"summary":"Rewound Stream Session"}}
+{corrupt-gemini-line
+{"id":"u3","timestamp":"2026-12-24T13:00:20Z","type":"user","content":"Retry prompt"}
+{"id":"g3","timestamp":"2026-12-24T13:00:25Z","type":"gemini","model":"gemini-2.5-pro","tokens":{"input":6200,"output":250,"cached":4000,"thoughts":40,"tool":0,"total":6490}}

@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 import datetime as dt
-import glob
 import json
 import math
 import os
 import pathlib
 import socket
 import statistics
+import sys
 import tempfile
 import threading
 import time
@@ -19,27 +19,25 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-MODEL_CATALOG: tuple[str, ...] = (
-    "CARBON",
-    "NEON",
-    "HELIUM",
-    "HYDROGEN",
-    "ARGON",
-    "CLAUDE",
-    "FLASH",
-    "LOCAL",
-    "OTHER",
-)
+_ENGINE_DIR = pathlib.Path(__file__).resolve().parent
+if str(_ENGINE_DIR) not in sys.path:
+    sys.path.insert(0, str(_ENGINE_DIR))
 
-STANDARD_LOCK_LIMIT = 85_000
-HYDROGEN_LOCK_LIMIT = 120_000
-SUBAGENT_CAP_LIMIT = 110_000
+from adapters import UsageEvent, enabled_adapters  # noqa: E402
+import model_catalog  # noqa: E402
+
+MODEL_CATALOG: tuple[str, ...] = model_catalog.FAMILY_IDS
+
+STANDARD_LOCK_LIMIT = model_catalog.GATES["lock"]
+HYDROGEN_LOCK_LIMIT = model_catalog.lock_for("HYDROGEN", is_subagent=False)
+SUBAGENT_CAP_LIMIT = model_catalog.GATES["subagent_cap"]
 
 DEFAULT_TOY_FEED_URLS: tuple[str, ...] = (
     "https://www.sundogsyndicate.com/tools/toys/toys-manifest.json",
     "https://www.sundogsyndicate.com/tools/toy/toys-manifest.json",
 )
 TOY_FEED_CACHE_TTL_S = 15 * 60
+TOY_FEED_ERROR_TTL_S = 15 * 60
 TOY_FEED_TIMEOUT_S = 2.5
 UPSTREAM_TIMEOUT_S = 2.0
 MAX_CONVERSATIONS = 300
@@ -48,31 +46,18 @@ NODE_ONLINE_TTL_S = 15 * 60
 
 
 def classify_model(model_name: str, default: str = "OTHER") -> str:
-    """Map model string case-insensitively to the 9-tier Project Kestrel catalog."""
-    low = str(model_name or "").strip().lower()
-    if not low:
-        return default if default in MODEL_CATALOG else "OTHER"
-    if "carbon" in low:
-        return "CARBON"
-    if "neon" in low:
-        return "NEON"
-    if "helium" in low:
-        return "HELIUM"
-    if "hydrogen" in low:
-        return "HYDROGEN"
-    if "argon" in low:
-        return "ARGON"
-    if any(tok in low for tok in ("claude", "opus", "sonnet", "haiku")):
-        return "CLAUDE"
-    if "flash" in low:
-        return "FLASH"
-    if any(tok in low for tok in ("ollama", "qwen", "llama", "mlx", "local")):
-        return "LOCAL"
-    return "OTHER"
+    """Map model string case-insensitively to the Project Kestrel model catalog."""
+    return model_catalog.classify(model_name, fallback=default)
 
 
 def _now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _epoch_to_iso(ts: float) -> str:
+    if not ts or ts <= 0.0:
+        return ""
+    return dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _parse_iso_ts(value: Any) -> float:
@@ -196,12 +181,84 @@ def _default_host_name() -> str:
     return raw or "local-host"
 
 
-def _limit_for_conv(family: str, is_subagent: bool) -> int:
-    if is_subagent:
-        return SUBAGENT_CAP_LIMIT
-    if family == "HYDROGEN":
-        return HYDROGEN_LOCK_LIMIT
-    return STANDARD_LOCK_LIMIT
+def _limit_for_conv(family: str, is_subagent: bool, context_limit: int | None = None) -> int:
+    if isinstance(context_limit, int) and not isinstance(context_limit, bool) and context_limit > 0:
+        return context_limit
+    return model_catalog.lock_for(family, is_subagent=is_subagent)
+
+
+def _conv_from_events(events: list[UsageEvent], host_name: str = "") -> dict[str, Any] | None:
+    """Build legacy Token Lab conversation + call-row dicts from normalized UsageEvents."""
+    if not events:
+        return None
+    first = events[0]
+    conv_id = first.session_id
+    title = ""
+    is_subagent = False
+    calls: list[dict[str, Any]] = []
+    last_model = "unknown"
+    last_ts = 0.0
+    total_tokens = 0
+    peak_ctx = 0
+    last_ctx = 0
+
+    for idx, ev in enumerate(events, start=1):
+        if not title and ev.title:
+            title = ev.title
+        if ev.is_subagent:
+            is_subagent = True
+        if ev.model:
+            last_model = ev.model
+        if ev.ts > 0.0:
+            last_ts = ev.ts
+
+        ctx_tok = ev.context_tokens
+        out_tok = ev.output_tokens
+        cached_tok = ev.cached_input_tokens
+        row_total = ev.input_tokens + ev.output_tokens + ev.cached_input_tokens + ev.cache_write_tokens
+        if row_total == 0:
+            row_total = ctx_tok
+
+        fam = classify_model(last_model)
+        limit = _limit_for_conv(fam, is_subagent, ev.context_limit)
+        calls.append(
+            {
+                "turn": ev.turn or idx,
+                "ts": _epoch_to_iso(ev.ts),
+                "model": last_model,
+                "family": fam,
+                "context_tokens": ctx_tok,
+                "output_tokens": out_tok,
+                "cached_tokens": cached_tok,
+                "total_tokens": row_total,
+                "tool_name": ev.tool_name,
+                "gate_flag": "LOCK_BREACH" if ctx_tok > limit else "",
+            }
+        )
+        total_tokens += row_total
+        last_ctx = ctx_tok
+        if ctx_tok > peak_ctx:
+            peak_ctx = ctx_tok
+
+    family = classify_model(last_model)
+    last_ts_iso = _epoch_to_iso(last_ts)
+    return {
+        "id": conv_id,
+        "source": first.source,
+        "title": title or conv_id[:12],
+        "host": first.host or host_name,
+        "model": last_model,
+        "family": family,
+        "call_count": len(calls),
+        "total_tokens": total_tokens,
+        "peak_context": peak_ctx,
+        "last_context": last_ctx,
+        "updated_at": last_ts_iso,
+        "updated_ts": last_ts,
+        "is_subagent": is_subagent,
+        "spark": _downsample([c["context_tokens"] for c in calls], SPARK_SAMPLES),
+        "calls": calls,
+    }
 
 
 class TokenLabEngine:
@@ -242,10 +299,17 @@ class TokenLabEngine:
 
         self._lock = threading.RLock()
         self._file_cache: dict[str, tuple[int, int, Any]] = {}
+        self._adapters = enabled_adapters(
+            host_name=self.host_name,
+            roots_overrides={"antigravity": [self.gemini_dir]},
+        )
         self._nodes: dict[str, dict[str, Any]] = {}
         self._nodes_mtime_ns: int = -1
         self._last_push_iso: str | None = None
         self._toy_cache: tuple[float, dict[str, Any]] | None = None
+        self._toy_cache_ttl: float = TOY_FEED_CACHE_TTL_S
+        self._toy_refreshing: bool = False
+        self._toy_refresh_thread: threading.Thread | None = None
         self._upstream_cache: tuple[float, dict[str, Any] | None] | None = None
         self._load_nodes_locked()
 
@@ -285,127 +349,6 @@ class TokenLabEngine:
         except OSError:
             pass
 
-    def _parse_transcript(self, path: pathlib.Path) -> dict[str, Any] | None:
-        key = str(path)
-        try:
-            st = path.stat()
-        except OSError:
-            return None
-        cached = self._file_cache.get(key)
-        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
-            return cached[2]
-
-        # brain/<conv_id>/.system_generated/logs/transcript.jsonl
-        conv_id = path.parent.parent.parent.name if len(path.parts) >= 4 else path.stem
-        title = ""
-        is_subagent = False
-        calls: list[dict[str, Any]] = []
-        last_model = "unknown"
-        last_ts_iso = ""
-        turn_idx = 0
-        total_tokens = 0
-        peak_ctx = 0
-        last_ctx = 0
-
-        try:
-            with path.open("r", encoding="utf-8", errors="replace") as fh:
-                for raw_line in fh:
-                    line = raw_line.strip()
-                    if not line:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if not isinstance(rec, dict):
-                        continue
-
-                    ts_raw = rec.get("created_at") or rec.get("ts") or rec.get("timestamp") or ""
-                    if isinstance(ts_raw, str) and ts_raw:
-                        last_ts_iso = ts_raw
-
-                    rec_type = str(rec.get("type") or "").upper()
-                    rec_source = str(rec.get("source") or "").upper()
-                    content = rec.get("content")
-                    if not title and rec_type in ("USER_INPUT", "USER") and isinstance(content, str):
-                        if "<swarm_worker>" in content.lower() or "sender=" in content.lower()[:240]:
-                            is_subagent = True
-                        title = _clean_title(content)
-                    if rec_source == "SUBAGENT" or rec.get("is_subagent") is True:
-                        is_subagent = True
-
-                    model_val = rec.get("model")
-                    if isinstance(model_val, str) and model_val.strip():
-                        last_model = model_val.strip()
-
-                    in_tok = _safe_int(rec.get("input_tokens") or rec.get("prompt_tokens"))
-                    out_tok = _safe_int(rec.get("output_tokens") or rec.get("completion_tokens"))
-                    cached_tok = _safe_int(rec.get("cache_read_tokens") or rec.get("cached_tokens"))
-                    ctx_tok = _safe_int(rec.get("context_tokens"))
-                    if ctx_tok == 0 and (in_tok or cached_tok):
-                        ctx_tok = in_tok + cached_tok
-                    if in_tok == 0 and out_tok == 0 and cached_tok == 0 and ctx_tok == 0:
-                        continue
-
-                    turn_idx += 1
-                    row_total = in_tok + out_tok + cached_tok
-                    if row_total == 0:
-                        row_total = ctx_tok
-                    fam = classify_model(last_model)
-                    limit = _limit_for_conv(fam, is_subagent)
-                    tool_name = ""
-                    tcs = rec.get("tool_calls")
-                    if isinstance(tcs, list) and tcs:
-                        first_tc = tcs[0]
-                        if isinstance(first_tc, dict):
-                            tool_name = str(first_tc.get("name") or first_tc.get("tool") or "")
-                    elif isinstance(rec.get("tool_name"), str):
-                        tool_name = rec["tool_name"]
-
-                    calls.append(
-                        {
-                            "turn": _safe_int(rec.get("step_index"), turn_idx) or turn_idx,
-                            "ts": ts_raw if isinstance(ts_raw, str) else "",
-                            "model": last_model,
-                            "family": fam,
-                            "context_tokens": ctx_tok,
-                            "output_tokens": out_tok,
-                            "cached_tokens": cached_tok,
-                            "total_tokens": row_total,
-                            "tool_name": tool_name,
-                            "gate_flag": "LOCK_BREACH" if ctx_tok > limit else "",
-                        }
-                    )
-                    total_tokens += row_total
-                    last_ctx = ctx_tok
-                    if ctx_tok > peak_ctx:
-                        peak_ctx = ctx_tok
-        except OSError:
-            return None
-
-        if not last_ts_iso:
-            last_ts_iso = dt.datetime.fromtimestamp(st.st_mtime, tz=dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-
-        family = classify_model(last_model)
-        parsed: dict[str, Any] = {
-            "id": conv_id,
-            "title": title or conv_id[:12],
-            "host": self.host_name,
-            "model": last_model,
-            "family": family,
-            "call_count": len(calls),
-            "total_tokens": total_tokens,
-            "peak_context": peak_ctx,
-            "last_context": last_ctx,
-            "updated_at": last_ts_iso,
-            "updated_ts": _parse_iso_ts(last_ts_iso) or st.st_mtime,
-            "is_subagent": is_subagent,
-            "spark": _downsample([c["context_tokens"] for c in calls], SPARK_SAMPLES),
-            "calls": calls,
-        }
-        self._file_cache[key] = (st.st_mtime_ns, st.st_size, parsed)
-        return parsed
-
     def _parse_flight_telemetry(self) -> list[dict[str, Any]]:
         ft_path = self.gemini_dir / "scratch" / "flight_telemetry.jsonl"
         if not ft_path.is_file():
@@ -437,13 +380,19 @@ class TokenLabEngine:
         return rows
 
     def _scan_local_conversations(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        pattern = str(self.gemini_dir / "brain" / "*" / ".system_generated" / "logs" / "transcript.jsonl")
-        paths = glob.glob(pattern)
         convs: list[dict[str, Any]] = []
-        for p in paths:
-            parsed = self._parse_transcript(pathlib.Path(p))
-            if parsed is not None:
-                convs.append(parsed)
+        for adapter in self._adapters:
+            for path in adapter.iter_session_files():
+                events = adapter.parse_file(path)
+                if not events:
+                    continue
+                grouped: dict[str, list[UsageEvent]] = {}
+                for ev in events:
+                    grouped.setdefault(ev.session_id, []).append(ev)
+                for evs in grouped.values():
+                    conv = _conv_from_events(evs, host_name=self.host_name)
+                    if conv is not None:
+                        convs.append(conv)
         convs.sort(key=lambda c: c.get("updated_ts", 0.0), reverse=True)
         flights = self._parse_flight_telemetry()
         return convs, flights
@@ -797,8 +746,9 @@ class TokenLabEngine:
                 }
             )
 
-        conv_rows = [
-            {
+        conv_rows = []
+        for c in all_convs[:MAX_CONVERSATIONS]:
+            row = {
                 "id": c["id"],
                 "title": c["title"],
                 "host": c["host"],
@@ -812,8 +762,9 @@ class TokenLabEngine:
                 "is_subagent": c["is_subagent"],
                 "spark": c["spark"],
             }
-            for c in all_convs[:MAX_CONVERSATIONS]
-        ]
+            if "source" in c:
+                row["source"] = c["source"]
+            conv_rows.append(row)
 
         return {
             "generated": _now_iso(),
@@ -1020,41 +971,83 @@ class TokenLabEngine:
             return parsed
         return None
 
-    def get_toys(self, refresh: bool = False) -> dict[str, Any]:
-        now = time.monotonic()
-        with self._lock:
-            if not refresh and self._toy_cache is not None and (now - self._toy_cache[0]) < TOY_FEED_CACHE_TTL_S:
-                return self._toy_cache[1]
-
-        local_items = self._load_local_toys()
-        remote_items = self._fetch_remote_toys()
-
+    def _build_toy_result(
+        self,
+        local_items: list[dict[str, Any]],
+        remote_items: list[dict[str, Any]] | None,
+    ) -> dict[str, Any]:
         if remote_items is None:
-            result = {
+            return {
                 "ok": True,
                 "source": "local_fallback",
                 "fetched": _now_iso(),
                 "toys": local_items,
             }
-        else:
-            merged: dict[str, dict[str, Any]] = {}
-            order: list[str] = []
-            for item in local_items:
-                tid = item["id"]
-                merged[tid] = item
+        merged: dict[str, dict[str, Any]] = {}
+        order: list[str] = []
+        for item in local_items:
+            tid = item["id"]
+            merged[tid] = item
+            order.append(tid)
+        for item in remote_items:
+            tid = item["id"]
+            if tid not in merged:
                 order.append(tid)
-            for item in remote_items:
-                tid = item["id"]
-                if tid not in merged:
-                    order.append(tid)
-                    merged[tid] = item
-            result = {
-                "ok": True,
-                "source": "merged",
-                "fetched": _now_iso(),
-                "toys": [merged[k] for k in order],
-            }
+                merged[tid] = item
+        return {
+            "ok": True,
+            "source": "merged",
+            "fetched": _now_iso(),
+            "toys": [merged[k] for k in order],
+        }
 
+    def _refresh_remote_toys_async(self) -> None:
+        if not self._toy_feed_urls:
+            return
         with self._lock:
-            self._toy_cache = (now, result)
-        return result
+            if self._toy_refreshing:
+                return
+            self._toy_refreshing = True
+
+        def _worker() -> None:
+            try:
+                remote_items = self._fetch_remote_toys()
+                local_items = self._load_local_toys()
+                result = self._build_toy_result(local_items, remote_items)
+                ttl = TOY_FEED_CACHE_TTL_S if remote_items is not None else TOY_FEED_ERROR_TTL_S
+                with self._lock:
+                    self._toy_cache = (time.monotonic(), result)
+                    self._toy_cache_ttl = ttl
+            finally:
+                with self._lock:
+                    self._toy_refreshing = False
+
+        thread = threading.Thread(target=_worker, name="kestrel-toy-refresh", daemon=True)
+        with self._lock:
+            self._toy_refresh_thread = thread
+        try:
+            thread.start()
+        except Exception:
+            with self._lock:
+                self._toy_refreshing = False
+                self._toy_refresh_thread = None
+
+    def get_toys(self, refresh: bool = False) -> dict[str, Any]:
+        now = time.monotonic()
+        with self._lock:
+            cached = self._toy_cache
+            cache_ttl = self._toy_cache_ttl
+            if not refresh and cached is not None and (now - cached[0]) < cache_ttl:
+                return cached[1]
+
+        if not self._toy_feed_urls:
+            result = self._build_toy_result(self._load_local_toys(), None)
+            with self._lock:
+                self._toy_cache = (now, result)
+                self._toy_cache_ttl = TOY_FEED_CACHE_TTL_S
+            return result
+
+        self._refresh_remote_toys_async()
+        if cached is not None:
+            return cached[1]
+        return self._build_toy_result(self._load_local_toys(), None)

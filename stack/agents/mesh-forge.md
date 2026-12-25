@@ -8,9 +8,9 @@ tools: [read_file, edit_file, write_file, run_command, manage_task, send_message
 skills:
   - __HOME__/.gemini/config/plugins/execution-director/skills/execution-director
   - __HOME__/.gemini/config/plugins/execution-director/skills/expertise-gate
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/vehicle-modeling
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/object-modeling
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/vegetation-modeling
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/vehicle-modeling
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/object-modeling
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/vegetation-modeling
   - __HOME__/.gemini/config/skills/codebase-health
 hooks:
   - __HOME__/.gemini/config/plugins/execution-director/hooks.json
@@ -48,4 +48,4 @@ skill_order:
 
 Active Operations Log: __HOME__/.gemini/config/souls/mesh-forge/OPS_LOG.md
 Skill Order Index: __HOME__/.gemini/config/souls/REGISTRY.yaml
-Standing Guardrails: Never write ideas/summaries to __HOME__/Documents/Vault/Human-Notes/ (use Machine/); halt mutations after 2 consecutive failures and read expertise-gate.
+Standing Guardrails: Never write ideas/summaries to __HOME__/.agents/vault/user-notes/ (use Machine/); halt mutations after 2 consecutive failures and read expertise-gate.

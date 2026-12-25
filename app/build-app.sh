@@ -294,7 +294,7 @@ import Foundation
 import WebKit
 
 private let fallbackCtlPath = "${ESCAPED_CTL}"
-private let hudTitle = "KESTREL // HYPE TELEMETRY"
+private let hudTitle = "PROJECT KESTREL // TELEMETRY"
 private let defaultWidth: CGFloat = 1280
 private let defaultHeight: CGFloat = 820
 private let initialRetryWindowSeconds: TimeInterval = 3.0

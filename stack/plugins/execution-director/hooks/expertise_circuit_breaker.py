@@ -794,9 +794,9 @@ def _load_host_stack_env() -> dict[str, str]:
 
 def _is_sensitive_reflex_path(path_str: str, include_key_words: bool = False) -> bool:
     lower = path_str.replace("\\", "/").lower()
-    tokens = ["/human-notes/", ".env", "secret", "token", "credential"]
+    tokens = ["/user-notes/", ".env", "secret", "token", "credential"]
     if include_key_words:
-        tokens = ["/human-notes/", "/.env", "secret", "token", "credential", "key", "id_rsa"]
+        tokens = ["/user-notes/", "/.env", "secret", "token", "credential", "key", "id_rsa"]
     return any(tok in lower for tok in tokens)
 
 
@@ -1096,9 +1096,10 @@ def run_post_edit_autogate(file_path: str, timeout_sec: float = 1.8) -> str | No
     _host_env = _load_host_stack_env()
     _vault_roots: list[str] = []
     for _cand in (
+        os.environ.get("KESTREL_VAULT_DIR", "").strip(),
         os.environ.get("AGY_VAULT_ROOT", "").strip(),
         _host_env.get("vault_root", ""),
-        str(Path.home() / "Documents" / "Vault"),
+        str(Path.home() / ".agents" / "vault"),
     ):
         if not _cand:
             continue

@@ -13,31 +13,31 @@ skills:
   - __HOME__/.gemini/config/skills/codebase-health
   - __HOME__/.gemini/config/plugins/execution-director/skills/execution-director
   - __HOME__/.gemini/config/plugins/execution-director/skills/expertise-gate
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/vehicle-modeling
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/object-modeling
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/vegetation-modeling
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/level-design
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-modding/asset-pipeline
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-modding/fal-assets
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/godot-gdscript
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/godot-3d-essentials
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/godot-nodes-scenes
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/godot-physics
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/godot-shaders
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/godot-audio
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/godot-resources
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/godot-signals-groups
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/godot-animation
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/godot-ui-control
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/godot-export
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/godot-gdscript-headless-testing
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/performance-optimization
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/game-feel
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/camera-systems
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/game-ai
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/input-systems
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/save-systems
-  # Optional (uncomment if installed): - __HOME__/.gemini/config/skills-disabled/game-dev/tower-defense
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/vehicle-modeling
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/object-modeling
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/vegetation-modeling
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/level-design
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-modding/asset-pipeline
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-modding/fal-assets
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/godot-gdscript
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/godot-3d-essentials
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/godot-nodes-scenes
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/godot-physics
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/godot-shaders
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/godot-audio
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/godot-resources
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/godot-signals-groups
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/godot-animation
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/godot-ui-control
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/godot-export
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/godot-gdscript-headless-testing
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/performance-optimization
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/game-feel
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/camera-systems
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/game-ai
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/input-systems
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/save-systems
+  # Optional (uncomment if installed): - __HOME__/.gemini/config/optional-packs/game-dev/tower-defense
 hooks:
   - __HOME__/.gemini/config/plugins/execution-director/hooks.json
 agents:
@@ -79,4 +79,4 @@ skill_order:
 
 Active User Log: __HOME__/.gemini/config/souls/game-dev/OPS_LOG.md
 Skill Order Index: __HOME__/.gemini/config/souls/REGISTRY.yaml
-Standing Guardrails: Never write ideas/summaries to __HOME__/Documents/Vault/Human-Notes/ (use Machine/); halt mutations after 2 consecutive failures and read expertise-gate.
+Standing Guardrails: Never write ideas/summaries to __HOME__/.agents/vault/user-notes/ (use Machine/); halt mutations after 2 consecutive failures and read expertise-gate.
