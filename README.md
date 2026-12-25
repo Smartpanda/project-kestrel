@@ -15,6 +15,11 @@ Most multi-turn agent waste is structural: unguarded conversations accumulate to
 | ![Project Kestrel Standard Side-by-Side Workflow](docs/assets/standard-workflow.png) |
 | Standard operator layout: active coding session hitting the `67k` Flight Approach Gate (`SPRINT_FINISH` vs. `COMPILE_AND_DELEGATE`) alongside `Project Kestrel` tracking live `67.2K / 85K` context envelope, `CONSERVE` glide-path headroom, and real-time flight telemetry. |
 
+| 30s 1080p60 Live Telemetry & Procedural Synth Showcase (`kestrel_hype_teaser.mp4`) |
+| :---: |
+| [![Project Kestrel 30s 1080p60 Showcase Teaser](docs/assets/kestrel-hype-teaser.png)](https://github.com/Smartpanda/project-kestrel/releases/download/v1.1.0/kestrel_hype_teaser.mp4) |
+| **[Watch / Download 1080p60 Master MP4 (`46.8 MiB`)](https://github.com/Smartpanda/project-kestrel/releases/download/v1.1.0/kestrel_hype_teaser.mp4)** ([Release `v1.1.0`](https://github.com/Smartpanda/project-kestrel/releases/tag/v1.1.0)) — Deterministic 30-second capture (`1920x1080 @ 60 fps` Rec.709 + `48 kHz` AAC, `-1.83 dBFS` true-peak) driving a beat-quantized `108 BPM` D-quartal Web Audio synth and multi-tier `CARBON -> NEON -> 3 HELIUM` squadron flight across all four HUD themes. |
+
 | Live Telemetry HUD (`/` — `HELIOS`) | Helios Token Lab (`[02 // TOKEN LAB]`) |
 | :---: | :---: |
 | ![Project Kestrel Live Telemetry HUD](docs/assets/hud-telemetry.png) | ![Project Kestrel Helios Token Lab](docs/assets/token-lab-helios.png) |
