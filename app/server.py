@@ -30,6 +30,7 @@ if str(_SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(_SERVER_DIR))
 
 from adapters.antigravity import ANTIGRAVITY_ROOTS  # noqa: E402
+import dyad  # noqa: E402
 from security import (  # noqa: E402
     SNIPPETS_COOKIE,
     PAIRING_COOKIE,
@@ -1575,6 +1576,14 @@ class EventHub:
             except queue.Full:
                 pass
 
+    def broadcast_dyad(self, dyad_payload: dict[str, Any]) -> int:
+        with self._lock:
+            subscribers = list(self._subscribers)
+        payload_copy = dict(dyad_payload)
+        for q in subscribers:
+            self._enqueue_latest(q, ("dyad", payload_copy))
+        return len(subscribers)
+
     def subscribe(
         self,
     ) -> tuple[queue.Queue[tuple[str, dict[str, Any]] | None], dict[str, Any]]:
@@ -1754,13 +1763,14 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
         self,
         status: int,
         data: dict[str, Any],
-        extra_headers: list[tuple[str, str]] | None = None,
+        extra_headers: dict[str, str] | list[tuple[str, str]] | None = None,
     ) -> None:
-        body = json.dumps(data, separators=(",", ":")).encode("utf-8")
+        body = json.dumps(data, separators=(",", ":"), allow_nan=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        for key, val in extra_headers or ():
+        header_items = extra_headers.items() if isinstance(extra_headers, dict) else (extra_headers or ())
+        for key, val in header_items:
             self.send_header(key, val)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -2059,6 +2069,37 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             refresh_flag = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
             self._send_json(200, self.server.engine.get_toys(refresh=refresh_flag))
             return
+        if path == "/api/dyad":
+            dyad_state = dyad.get_public_dyad_state(self.server.run_dir)
+            glance = self.server.hub.glance_snapshot()
+            remote, show_snippets = self._redaction_flags()
+            if (self.server.remote_mode or remote) and not show_snippets:
+                glance["main"]["title"] = ""
+            snap = self.server.hub.health()
+            with self.server.hub._lock:
+                live_state = dict(self.server.hub._current)
+            live_state.setdefault("state", snap.get("state"))
+            quota = self.server.engine.get_quota(live_state=live_state)
+            pulse = dyad.kestrel_pulse(
+                self.server.run_dir,
+                live_glance=glance,
+                live_quota=quota,
+                prefer_live=False,
+            )
+            try:
+                diagnostics = dyad.get_dyad_diagnostics(self.server.run_dir)
+            except Exception as exc:
+                diagnostics = {
+                    "ok": False,
+                    "lock_status": "io_error",
+                    "warnings": [f"diagnostics_error:{type(exc).__name__}"],
+                    "recovery_hint": "diagnostics unavailable; check run_dir permissions",
+                }
+            self._send_json(
+                200,
+                {"ok": True, "dyad": dyad_state, "pulse": pulse, "diagnostics": diagnostics},
+            )
+            return
 
         self._send_json(404, {"ok": False, "error": "Not found."})
 
@@ -2112,7 +2153,69 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             except ValueError as exc:
                 self._send_json(400, {"ok": False, "error": str(exc)})
                 return
-            self._send_json(200, {"ok": True, "event": event, "clients": clients})
+            dyad_delta: dict[str, Any] = {"ok": False, "triggered": False, "inject_text": ""}
+            try:
+                raw_tier = str(payload.get("tier") or "")
+                raw_model = str(payload.get("model") or "")
+                eff_tier = raw_tier or (model_catalog.classify(raw_model) if raw_model else "OTHER")
+                dyad_delta = dyad.evaluate_hook_dyad(
+                    self.server.run_dir,
+                    conversation_id=str(event.get("conversation_id") or payload.get("conversation_id") or ""),
+                    hook_event=str(payload.get("hook_event") or ""),
+                    context_tokens=int(event.get("context_tokens") or 0),
+                    tier=eff_tier,
+                    is_subagent=bool(payload.get("is_subagent", False)),
+                )
+                if dyad_delta.get("whisper_acked"):
+                    self.server.hub.broadcast_dyad(dyad.get_public_dyad_state(self.server.run_dir))
+            except Exception as exc:
+                dyad_delta = {
+                    "ok": False,
+                    "triggered": False,
+                    "inject_text": "",
+                    "error_code": type(exc).__name__,
+                }
+            self._send_json(200, {"ok": True, "event": event, "clients": clients, "dyad": dyad_delta})
+            return
+
+        if path == "/api/dyad/trim":
+            payload = self._read_json_body()
+            if payload is None:
+                return
+            try:
+                dyad_state, changed = dyad.update_trim(self.server.run_dir, payload)
+            except dyad.DyadLockError:
+                self._send_json(
+                    503,
+                    {
+                        "ok": False,
+                        "error": "dyad state busy — retry",
+                        "code": "dyad_lock_busy",
+                        "retry_after_s": 1,
+                    },
+                    extra_headers={"Retry-After": "1"},
+                )
+                return
+            except OSError:
+                self._send_json(
+                    503,
+                    {
+                        "ok": False,
+                        "error": "dyad state I/O unavailable — check run_dir",
+                        "code": "dyad_io_error",
+                        "retry_after_s": 1,
+                    },
+                    extra_headers={"Retry-After": "1"},
+                )
+                return
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+            clients = self.server.hub.broadcast_dyad(dyad_state) if changed else 0
+            self._send_json(
+                200,
+                {"ok": True, "changed": changed, "clients": clients, "dyad": dyad_state},
+            )
             return
 
         if path == "/pin":
@@ -2926,7 +3029,48 @@ def _run_self_test() -> int:
             except urllib.error.HTTPError as exc:
                 assert exc.code in (403, 404), f"unexpected traversal code {exc.code}"
 
-        print("[server] self-test ok (favicon, throttled chats, agents contract, subagent lifecycle, freshness, complete hold, token_lab, toys)")
+            # Dyad API self-test (isolated run_dir)
+            with tempfile.TemporaryDirectory() as dy_td:
+                orig_run_dir = server.run_dir
+                server.run_dir = pathlib.Path(dy_td)
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/dyad", timeout=2.0) as resp:
+                        dy_init = json.loads(resp.read().decode("utf-8"))
+                        assert dy_init["ok"] is True and dy_init["dyad"]["glide_override"] == "AUTO"
+                        assert "pulse" in dy_init and dy_init["pulse"]["ok"] is True
+                    trim_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/dyad/trim",
+                        data=json.dumps({"glide_override": "STUDIO_16GB", "whisper": "hold lean"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(trim_req, timeout=2.0) as resp:
+                        tr_json = json.loads(resp.read().decode("utf-8"))
+                        assert tr_json["ok"] is True and tr_json["changed"] is True
+                        assert tr_json["dyad"]["trim_rev"] == 1
+                        assert tr_json["dyad"]["whisper"]["status"] == "queued"
+                    ev_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/event",
+                        data=json.dumps({
+                            "state": "EXECUTING",
+                            "tool": "run_command",
+                            "task": "dyad-check",
+                            "conversation_id": "dyad-c1",
+                            "hook_event": "PreInvocation",
+                            "context_tokens": 12000,
+                        }).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(ev_req, timeout=2.0) as resp:
+                        ev_json = json.loads(resp.read().decode("utf-8"))
+                        assert ev_json["dyad"]["triggered"] is True
+                        assert ev_json["dyad"]["whisper_acked"] is True
+                        assert "hold lean" in ev_json["dyad"]["inject_text"]
+                finally:
+                    server.run_dir = orig_run_dir
+
+        print("[server] self-test ok (favicon, throttled chats, agents contract, subagent lifecycle, freshness, complete hold, token_lab, toys, dyad)")
         return 0
     finally:
         if q is not None:
@@ -2974,7 +3118,7 @@ def main(argv: list[str] | None = None) -> int:
     url = f"http://{args.host}:{args.port}"
     mode_tag = "remote=on" if server.remote_mode else "remote=off"
     print(
-        f"[project-kestrel] listening on {url} ({mode_tag}, SSE: /stream, POST: /event, /pin, /api/push, /api/prefs, GET: /pair, /chats, /health, /api/glance, /api/models, /api/usage, /api/quota, /api/toys)",
+        f"[project-kestrel] listening on {url} ({mode_tag}, SSE: /stream, POST: /event, /pin, /api/push, /api/prefs, GET: /pair, /chats, /health, /api/glance, /api/models, /api/usage, /api/quota, /api/toys, /api/dyad)",
         flush=True,
     )
 

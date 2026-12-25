@@ -10,6 +10,7 @@ Stdlib-only; never raises or writes tracebacks to stdout.
 from __future__ import annotations
 
 import contextlib
+import errno
 try:
     import fcntl as _fcntl
 except ImportError:
@@ -52,8 +53,11 @@ HOOK_TOKENS_PATH = RUN_DIR / "hook_tokens.json"
 HOOK_TOKENS_LOCK = RUN_DIR / "hook_tokens.lock"
 TITLE_CACHE_PATH = RUN_DIR / "title_cache.json"
 
+_BOOT_MONO = time.monotonic()
+
 DEFAULT_URL = "http://127.0.0.1:4242"
-HTTP_TIMEOUT_S = 0.15
+HOOK_WALL_BUDGET_S = 0.125
+HTTP_TIMEOUT_S = 0.055
 HEAD_READ_BYTES = 8 * 1024
 TAIL_READ_BYTES = 256 * 1024
 TITLE_CACHE_TTL_S = 30.0
@@ -70,7 +74,15 @@ _USER_REQUEST_RE = re.compile(
     r"<USER_REQUEST>(.*?)</USER_REQUEST>", re.IGNORECASE | re.DOTALL
 )
 _TAG_STRIP_RE = re.compile(r"<[^>]+>")
+_ANSI_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_ANSI_CSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_ANSI_FE_RE = re.compile(r"\x1b[@-Z\\^_]")
+_CTRL_NON_WS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\x1b")
 _WS_RE = re.compile(r"\s+")
+
+
+def _remaining_budget_s(floor_s: float = 0.005) -> float:
+    return max(floor_s, HOOK_WALL_BUDGET_S - (time.monotonic() - _BOOT_MONO))
 
 
 def _protojson_allow(event_name: str) -> dict[str, Any]:
@@ -80,17 +92,35 @@ def _protojson_allow(event_name: str) -> dict[str, Any]:
     return {}
 
 
+try:
+    import dyad as _dyad
+except Exception:
+    _dyad = None
+
+
+def _build_hook_output(event_name: str, inject_text: str = "") -> dict[str, Any]:
+    if inject_text and event_name in ("SessionStart", "PreInvocation"):
+        return {"injectSteps": [{"systemMessage": {"systemMessage": inject_text}}]}
+    return _protojson_allow(event_name)
+
+
 def _clean_single_line(text: Any, max_len: int) -> str:
-    if not isinstance(text, str) or not text:
+    if not isinstance(text, str) or not text or max_len <= 0:
         return ""
-    m = _USER_REQUEST_RE.search(text)
+    sanitized = _ANSI_OSC_RE.sub("", text)
+    sanitized = _ANSI_CSI_RE.sub("", sanitized)
+    sanitized = _ANSI_FE_RE.sub("", sanitized)
+    sanitized = _CTRL_NON_WS_RE.sub("", sanitized)
+    m = _USER_REQUEST_RE.search(sanitized)
     if m and m.group(1).strip():
-        text = m.group(1)
-    cleaned = _TAG_STRIP_RE.sub(" ", text)
+        sanitized = m.group(1)
+    cleaned = _TAG_STRIP_RE.sub(" ", sanitized)
     cleaned = _WS_RE.sub(" ", cleaned).strip()
-    if len(cleaned) > max_len:
-        return cleaned[: max_len - 1].rstrip() + "…"
-    return cleaned
+    if len(cleaned) <= max_len:
+        return cleaned
+    if max_len == 1:
+        return cleaned[:1]
+    return cleaned[: max_len - 1].rstrip() + "…"
 
 
 def _tail_has_forked_swarm(tail: str) -> bool:
@@ -329,6 +359,8 @@ def _sanitize_token_store(loaded: Any) -> tuple[dict[str, dict[str, Any]], bool]
                     entry["last_subagent_task"] = v["last_subagent_task"][:280]
                 if isinstance(v.get("model_name"), str) and v["model_name"].strip():
                     entry["model_name"] = v["model_name"].strip()[:64]
+                if isinstance(v.get("is_subagent"), bool):
+                    entry["is_subagent"] = v["is_subagent"]
                 clean[k] = entry
             else:
                 corrupted = True
@@ -419,47 +451,86 @@ def _read_turn_latch(conv_id: str) -> dict[str, Any]:
 
 
 @contextlib.contextmanager
-def _file_lock(fh: Any):
-    """Acquire an exclusive advisory lock on fh using fcntl (POSIX) or msvcrt (Windows)."""
+def _file_lock(fh: Any, timeout_s: float = 0.025):
+    """Acquire a deadline-bounded non-blocking advisory lock yielding acquired bool."""
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    backoff = (0.0015, 0.003, 0.005)
+    attempt = 0
+
     if _fcntl is not None:
-        _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX)
+        acquired = False
+        while True:
+            try:
+                _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+                acquired = True
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                    break
+                rem = deadline - time.monotonic()
+                if rem <= 0.0:
+                    break
+                step = backoff[min(attempt, len(backoff) - 1)]
+                attempt += 1
+                time.sleep(min(step, rem))
         try:
-            yield
+            yield acquired
         finally:
-            with contextlib.suppress(OSError):
-                _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
+            if acquired:
+                with contextlib.suppress(OSError):
+                    _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
     elif _msvcrt is not None:
-        fh.seek(0)
-        _msvcrt.locking(fh.fileno(), _msvcrt.LK_LOCK, 1)
-        try:
-            yield
-        finally:
-            with contextlib.suppress(OSError):
+        acquired = False
+        lock_mode = getattr(_msvcrt, "LK_NBLCK", getattr(_msvcrt, "LK_LOCK", 0))
+        while True:
+            try:
                 fh.seek(0)
-                _msvcrt.locking(fh.fileno(), _msvcrt.LK_UNLCK, 1)
+                _msvcrt.locking(fh.fileno(), lock_mode, 1)
+                acquired = True
+                break
+            except OSError:
+                rem = deadline - time.monotonic()
+                if rem <= 0.0:
+                    break
+                step = backoff[min(attempt, len(backoff) - 1)]
+                attempt += 1
+                time.sleep(min(step, rem))
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                with contextlib.suppress(OSError):
+                    fh.seek(0)
+                    _msvcrt.locking(fh.fileno(), _msvcrt.LK_UNLCK, 1)
     else:
-        yield
+        yield True
+
+
+def _extract_latch(entry: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "turn_delegated": bool(entry.get("turn_delegated", False)),
+        "turn_plan_handoff": bool(entry.get("turn_plan_handoff", False)),
+        "last_subagent_tool": str(entry.get("last_subagent_tool") or "")[:120],
+        "last_subagent_task": str(entry.get("last_subagent_task") or "")[:280],
+        "model_name": str(entry.get("model_name") or "")[:64],
+    }
 
 
 def _update_turn_store(
     conv_id: str,
     context_tokens: int | None,
     latch_updates: dict[str, Any] | None = None,
+    *,
+    lock_timeout_s: float = 0.025,
 ) -> tuple[int, dict[str, Any]]:
     """Atomically update last_tokens and per-conversation turn latch; return (delta, latch)."""
     key = conv_id or "default"
     lock_fh = None
-    default_latch = {
-        "turn_delegated": False,
-        "turn_plan_handoff": False,
-        "last_subagent_tool": "",
-        "last_subagent_task": "",
-        "model_name": "",
-    }
+    default_latch = _extract_latch({})
     try:
         RUN_DIR.mkdir(parents=True, exist_ok=True)
         lock_fh = open(HOOK_TOKENS_LOCK, "a+", encoding="utf-8")
-        with _file_lock(lock_fh):
+        with _file_lock(lock_fh, timeout_s=lock_timeout_s) as acquired:
             store: dict[str, dict[str, Any]] = {}
             try:
                 loaded = json.loads(HOOK_TOKENS_PATH.read_text(encoding="utf-8"))
@@ -476,10 +547,14 @@ def _update_turn_store(
             else:
                 delta = 0
                 prev_entry["last_tokens"] = prev_tokens
+
+            if not acquired:
+                return delta, _extract_latch(prev_entry)
+
             prev_entry["ts"] = int(time.time())
 
             if latch_updates:
-                for lk in ("turn_delegated", "turn_plan_handoff"):
+                for lk in ("turn_delegated", "turn_plan_handoff", "is_subagent"):
                     if lk in latch_updates:
                         prev_entry[lk] = bool(latch_updates[lk])
                 for lk, lim in (("last_subagent_tool", 120), ("last_subagent_task", 280)):
@@ -500,14 +575,7 @@ def _update_turn_store(
                 store = dict(ordered[-MAX_TRACKED_TOKEN_CONVS:])
 
             _atomic_write_json(HOOK_TOKENS_PATH, store)
-            latch_out = {
-                "turn_delegated": bool(prev_entry.get("turn_delegated", False)),
-                "turn_plan_handoff": bool(prev_entry.get("turn_plan_handoff", False)),
-                "last_subagent_tool": str(prev_entry.get("last_subagent_tool") or "")[:120],
-                "last_subagent_task": str(prev_entry.get("last_subagent_task") or "")[:280],
-                "model_name": str(prev_entry.get("model_name") or "")[:64],
-            }
-            return delta, latch_out
+            return delta, _extract_latch(prev_entry)
     except OSError:
         return 0, default_latch
     finally:
@@ -752,7 +820,11 @@ def build_event_payload(
     return out
 
 
-def _post_event(event_payload: dict[str, Any]) -> None:
+def _post_event(event_payload: dict[str, Any]) -> dict[str, Any] | None:
+    rem = _remaining_budget_s(0.0)
+    if rem <= 0.020:
+        return None
+    req_timeout = min(HTTP_TIMEOUT_S, max(0.010, rem - 0.015))
     base_url = os.environ.get("KESTREL_HYPE_URL", DEFAULT_URL).rstrip("/")
     url = f"{base_url}/event"
     body = json.dumps(event_payload, separators=(",", ":")).encode("utf-8")
@@ -770,10 +842,12 @@ def _post_event(event_payload: dict[str, Any]) -> None:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as resp:
-            resp.read(256)
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        return
+        with urllib.request.urlopen(req, timeout=req_timeout) as resp:
+            raw = resp.read(8192)
+            parsed = json.loads(raw.decode("utf-8"))
+            return parsed if isinstance(parsed, dict) else None
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
+        return None
 
 
 def _run_self_test() -> int:
@@ -1030,10 +1104,42 @@ def _run_self_test() -> int:
                 is_subagent=False, chat_title="Latch", context_tokens=10_800, token_delta=300, turn_latch=latch_reset,
             )
             assert ev_stop_done is not None and ev_stop_done["state"] == "COMPLETE", f"stop after reset: {ev_stop_done}"
+
+            # ANSI/C0 parity assertion on _clean_single_line
+            assert _clean_single_line("ok\x00\x1b[31mALERT\x1b[0m now", 80) == "okALERT now"
+            assert _clean_single_line("\x1b]0;win\x07\x1b[2J<USER_REQUEST>hi\x07\nthere</USER_REQUEST>", 80) == "hi there"
+            assert _clean_single_line("abcdef", 1) == "a"
+            assert _clean_single_line("abcdef", 0) == ""
+            assert _clean_single_line("abcdef", 4) == "abc…"
+
+            # Dyad quiet vs edge-triggered injectSteps & strict protojson check (isolated tempdir)
+            if _dyad is not None:
+                with tempfile.TemporaryDirectory() as dy_td:
+                    dy_dir = pathlib.Path(dy_td) / "dyad_run"
+                    quiet = _dyad.evaluate_hook_dyad(
+                        dy_dir,
+                        conversation_id="dy-c1",
+                        hook_event="PreInvocation",
+                        context_tokens=10_000,
+                    )
+                    assert quiet["triggered"] is False and quiet["inject_text"] == ""
+                    assert _build_hook_output("PreInvocation", quiet["inject_text"]) == {}
+                    _dyad.update_trim(dy_dir, {"glide_override": "STUDIO_16GB", "whisper": "keep lean"})
+                    edge = _dyad.evaluate_hook_dyad(
+                        dy_dir,
+                        conversation_id="dy-c1",
+                        hook_event="PreInvocation",
+                        context_tokens=10_000,
+                    )
+                    assert edge["triggered"] is True and edge["whisper_acked"] is True
+                    out_pre = _build_hook_output("PreInvocation", edge["inject_text"])
+                    assert "injectSteps" in out_pre and "keep lean" in out_pre["injectSteps"][0]["systemMessage"]["systemMessage"]
+                    assert _build_hook_output("PreToolUse", edge["inject_text"]) == {"decision": "allow"}
+                    assert _build_hook_output("PostToolUse", edge["inject_text"]) == {}
     finally:
         RUN_DIR, HOOK_TOKENS_PATH, HOOK_TOKENS_LOCK, TITLE_CACHE_PATH = orig_paths
 
-    print(f"[hook_bridge] self-test ok ({len(cases)} cases + tiers + sub_spawn + delegation latch + corruption recovery verified)")
+    print(f"[hook_bridge] self-test ok ({len(cases)} cases + tiers + sub_spawn + delegation latch + dyad + corruption recovery verified)")
     return 0
 
 
@@ -1049,6 +1155,7 @@ def main() -> int:
         return 0
 
     event_name = ""
+    inject_text = ""
     try:
         raw = sys.stdin.read()
         if not raw.strip():
@@ -1092,9 +1199,10 @@ def main() -> int:
                 }
             elif tool_name in _PLAN_HANDOFF_TOOLS:
                 latch_updates = {"turn_plan_handoff": True}
+        if latch_updates is None:
+            latch_updates = {}
+        latch_updates["is_subagent"] = bool(is_subagent)
         if incoming_model:
-            if latch_updates is None:
-                latch_updates = {}
             latch_updates["model_name"] = incoming_model
 
         context_tokens = max(0, int(peek_ctx)) if peek_ctx is not None else 0
@@ -1102,6 +1210,7 @@ def main() -> int:
             conv_id,
             context_tokens if peek_ctx is not None else None,
             latch_updates,
+            lock_timeout_s=min(0.025, _remaining_budget_s(0.003)),
         )
         chat_title = _resolve_chat_title(conv_id, tp, last_user_input, db_title=db_title)
 
@@ -1114,12 +1223,38 @@ def main() -> int:
             parent_conversation_id=parent_id,
             turn_latch=turn_latch,
         )
+        resp_data: dict[str, Any] | None = None
         if event_payload is not None:
-            _post_event(event_payload)
+            resp_data = _post_event(event_payload)
+        if event_name in ("SessionStart", "PreInvocation"):
+            if (
+                isinstance(resp_data, dict)
+                and isinstance(resp_data.get("dyad"), dict)
+                and "inject_text" in resp_data["dyad"]
+            ):
+                inject_text = str(resp_data["dyad"]["inject_text"] or "")
+            elif _dyad is not None:
+                try:
+                    eff_tier = str((event_payload or {}).get("tier") or "")
+                    if not eff_tier and incoming_model and _mc is not None:
+                        eff_tier = _mc.classify(incoming_model)
+                    dy_res = _dyad.evaluate_hook_dyad(
+                        RUN_DIR,
+                        conversation_id=conv_id,
+                        hook_event=event_name,
+                        context_tokens=context_tokens,
+                        tier=eff_tier or "OTHER",
+                        is_subagent=is_subagent,
+                        consume=True,
+                        lock_timeout_s=min(0.025, _remaining_budget_s(0.003)),
+                    )
+                    inject_text = str(dy_res.get("inject_text") or "")
+                except Exception:
+                    inject_text = ""
     except Exception:
         pass
 
-    print(json.dumps(_protojson_allow(event_name), separators=(",", ":")))
+    print(json.dumps(_build_hook_output(event_name, inject_text), separators=(",", ":")))
     return 0
 
 

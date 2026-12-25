@@ -29,6 +29,8 @@ Most multi-turn agent waste is structural: unguarded conversations accumulate to
 
 ## What's New in `v1.0.1`
 
+- **Dual-Mode Human-AI Dyad (`app/dyad.py`, `/api/dyad`, `/api/dyad/trim`):** Shared human-operator and coding-agent flight trim (`glide_override`: `AUTO | CRUISE | CONSERVE | AFTERBURNER | STUDIO_16GB`, `gate_directive`: `RUN | WRAP_AT_GATE | EMIT_HANDOFF`, and one-shot `<=140`-char `whisper` notices) persisted atomically with file locking in `<run_dir>/dyad_state.json` (with automatic `.corrupt` quarantine recovery) and injected edge-triggered on `SessionStart` / `PreInvocation` hooks within the `<150ms` fail-open budget.
+- **Compact `<120`-Token Prescriptions & Stdio MCP Server (`app/dyad_prescriptions.py`, `app/dyad_mcp.py`):** Live-or-offline CLI commands (`kestrel.py pulse`, `kestrel.py fleet`, `kestrel.py grade --window 24h|7d|30d`, `kestrel.py trim --diagnose`) and a zero-dependency JSON-RPC 2.0 MCP stdio server (`kestrel.py mcp`, supporting NDJSON and `Content-Length` framing) exposing `kestrel_pulse`, `kestrel_fleet`, and `kestrel_grade`.
 - **`LOCAL-TELEMETRY` 24h Token Burn / Share Meters:** Token Lab now displays per-family 24-hour token burn and percentage share meters (`telemetry_only: true`) whenever no external quota pool feed is attached, alongside refreshed `v1.0.1` Helios previews.
 
 ## What's New in `v1.0.0`
@@ -109,8 +111,18 @@ kestrel.py serve [args...]           # Run the HTTP/SSE telemetry server (server
 kestrel.py launch [options]          # Ensure server is running and open the dashboard
 kestrel.py pair [options]            # Print pairing URL (and optional UTF-8 QR via qrencode)
 kestrel.py adapters doctor [--json]  # Probe all registered telemetry adapters
+kestrel.py mcp [--run-dir ...] [--url ...]          # Run JSON-RPC 2.0 MCP stdio server (kestrel_pulse/kestrel_fleet/kestrel_grade)
+kestrel.py pulse [--json] [--offline]               # Print <120-token live-or-offline flight pulse prescription
+kestrel.py fleet [--json] [--offline]               # Print <120-token fleet & subagent cap prescription
+kestrel.py grade [--window 24h|7d|30d] [--json]     # Print <120-token rubric v2 flight grade prescription
+kestrel.py trim [--glide ...] [--gate ...] [--whisper "..."] [--clear-whisper] [--diagnose] [--offline] [--json]
 kestrel.py proxy [args...]           # Run the opt-in OpenAI-compatible logging proxy
 ```
+
+### Dual-Mode Human-AI Dyad & MCP Stdio Tools (`app/dyad.py`, `app/dyad_mcp.py`)
+
+- **MCP Stdio Server (`kestrel.py mcp`):** Zero-dependency JSON-RPC 2.0 server (`protocolVersion: "2024-11-05"`) supporting both NDJSON and `Content-Length` framing. Exposes three compact read-only tools — `kestrel_pulse`, `kestrel_fleet`, and `kestrel_grade` — capped strictly under `120` tokens per prescription.
+- **Trim State & Diagnostics (`kestrel.py trim --diagnose`, `<run_dir>/dyad_state.json`):** Reads and updates `glide_override` (`AUTO | CRUISE | CONSERVE | AFTERBURNER | STUDIO_16GB`), `gate_directive` (`RUN | WRAP_AT_GATE | EMIT_HANDOFF`), and one-shot `whisper` notices (`<=140` chars) against the live HTTP endpoints (`/api/dyad`, `/api/dyad/trim`), falling back automatically to atomic file-locked `<run_dir>/dyad_state.json` when offline. Corrupt state files are quarantined to `dyad_state.json.corrupt` with lock/health diagnostics and recovery hints reported by `--diagnose`.
 
 ### 4-Tool Adapters + Proxy Log (`app/adapters/`)
 
@@ -234,20 +246,25 @@ flowchart LR
     H --> HB["app/hook_bridge.py (<150ms fail-open)"]
     ED --> HB
     HB -->|"POST /event"| SRV["app/server.py (EventHub SSE + TokenLabEngine + Alerts)"]
+    HB -.->|"offline fallback"| DS["<run_dir>/dyad_state.json (atomic lock)"]
+    SRV <-->|"GET /api/dyad & POST /api/dyad/trim"| DS
+    MCP["app/dyad_mcp.py (MCP stdio: pulse / fleet / grade)"] -->|"live /api/dyad"| SRV
+    MCP -.->|"offline fallback"| DS
     PC["app/push_client.py (remote node)"] -->|"POST /api/push"| SRV
     SRV -->|"GET /stream + /api/*"| APP["Project Kestrel.app / Browser / Mobile Glance PWA"]
 ```
 
 - **Fail-open telemetry boundary:** `app/hook_bridge.py` enforces a tight `<150ms` timeout so a stopped HUD never blocks or stalls an active coding session.
+- **Dual-mode live/offline Dyad parity:** `hook_bridge.py`, `kestrel.py pulse|fleet|grade|trim`, and `dyad_mcp.py` query the live server when reachable and fall back seamlessly to atomic file-locked `<run_dir>/dyad_state.json` when offline, capping every agent-facing prescription and notice strictly under `120` tokens.
 - **Occlusion-aware rendering:** `Project Kestrel.app` pushes `NSWindow.occlusionState` and key-window focus changes into `window.__setKestrelHostVisibility(...)`, smoothly easing into a low-power unfocused LOD when blurred and engaging a quiet spin-down freeze (`0Hz`) when hidden, occluded, or idle.
 - **Zero runtime NPM dependencies:** The entire server, telemetry engine, adapters, proxy, alert dispatcher, push client, and test suite run on Python stdlib only.
 
 | Path | Purpose |
 | :--- | :--- |
-| [`app/`](app/) | `kestrel.py` (CLI), `server.py` (HTTP/SSE hub), `token_lab_engine.py`, `model_catalog.py`, `alerts.py`, `security.py`, `proxy.py`, `adapters/`, `hook_bridge.py`, `push_client.py`, `index.html`, `token-lab-ui.{js,css}`, `manifest.webmanifest`, `sw.js`, `sfx/`, and `toys/` (Bay-05). |
+| [`app/`](app/) | `kestrel.py` (CLI), `server.py` (HTTP/SSE hub), `dyad.py`, `dyad_mcp.py`, `dyad_prescriptions.py`, `token_lab_engine.py`, `model_catalog.py`, `alerts.py`, `security.py`, `proxy.py`, `adapters/`, `hook_bridge.py`, `push_client.py`, `index.html`, `token-lab-ui.{js,css}`, `manifest.webmanifest`, `sw.js`, `sfx/`, and `toys/` (Bay-05). |
 | [`stack/`](stack/) | Portable efficiency skill stack (`plugins/execution-director`, Core + Craft skills, SOUL/ENTITY profiles, `audit_context_efficiency.py`) with `install.sh` and `install.ps1`. |
 | [`benchmarks/`](benchmarks/) | [`VANILLA_VS_STACKED.md`](benchmarks/VANILLA_VS_STACKED.md), `audit_context_efficiency.py`, and sanitized cohort JSON snapshots. |
-| [`tests/`](tests/) | Stdlib `unittest` suites covering server, security, adapters, alerts, proxy, and release checks. |
+| [`tests/`](tests/) | Stdlib `unittest` suites covering server, dyad, security, adapters, alerts, proxy, and release checks. |
 | [`tools/`](tools/) | Maintainer build helper (`build-toys.mjs`) for regenerating Bay-05 bundles. |
 | [`docs/assets/`](docs/assets/) | Sanitized, metadata-stripped PNG interface previews referenced by this README. |
 | [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | Third-party licenses and design acknowledgements (including bundled `antialgorithm`, MIT). |
@@ -269,7 +286,9 @@ flowchart LR
 | `GET` | `/api/usage` | Aggregated local + pushed node usage, model-family totals, and `rubric_v2` metrics. |
 | `GET` | `/api/quota` | Flight pool utilization, reset countdowns, and `glide_path` mode summary. |
 | `GET` | `/api/toys` | Bay-05 kinetic toy catalog (`local_fallback` manifest or optional remote feed). |
-| `POST` | `/event` | Ingest a live hook or CLI state event (`state`, `tool`, `task`, `tokens`, `quota_pct`, `conversation_id`). |
+| `GET` | `/api/dyad` | Authenticated dyad trim snapshot (`glide_override`, `gate_directive`, `whisper`), live `<120`-token pulse prescription, and `dyad_state.json` lock/health diagnostics (excluded from `PUBLIC_EXACT_PATHS`; title-redacted remotely unless `show_snippets` is enabled). |
+| `POST` | `/event` | Ingest a live hook or CLI state event (`state`, `tool`, `task`, `tokens`, `quota_pct`, `conversation_id`) and evaluate edge-triggered `dyad` trim/whisper notices on `SessionStart` / `PreInvocation`. |
+| `POST` | `/api/dyad/trim` | Atomic file-locked update to `<run_dir>/dyad_state.json` (`glide_override`, `gate_directive`, `whisper` `<=140` chars, `clear_whisper`) with SSE `dyad` broadcast (`503 Retry-After: 1` on lock contention). |
 | `POST` | `/pin` | Set chat routing (`{"mode": "auto"}` or `{"mode": "pinned", "conversation_id": "..."}`). |
 | `POST` | `/api/prefs` | Update UI privacy cookie (`{"show_snippets": true\|false}`). |
 | `POST` | `/api/push` | Multi-node telemetry ingestion endpoint (optional Bearer token via `KESTREL_PUSH_TOKEN`). |
@@ -286,7 +305,7 @@ flowchart LR
 | `KESTREL_HYPE_NO_OPEN` | `0` | Set `1` to skip auto-opening a browser/window from `ctl.sh`. |
 | `KESTREL_HYPE_AEROSPACE_WS` | `2` | Optional workspace target used by `ctl.sh` window routing on macOS. |
 | `KESTREL_HYPE_CTL` | unset | Override path to `ctl.sh` invoked by `Project Kestrel.app`. |
-| `KESTREL_RUN_DIR` | `app/.run` | Directory for PID, logs, `pairing_token`, and `proxy_events.jsonl`. |
+| `KESTREL_RUN_DIR` | `app/.run` | Directory for PID, logs, `pairing_token`, `dyad_state.json`, and `proxy_events.jsonl`. |
 | `KESTREL_HOOKS_FILE` | `~/.gemini/config/hooks.json` | Hook configuration path managed by `ctl.sh install-hooks`. |
 | `KESTREL_GEMINI_DIR` | `~/.gemini` | Override local telemetry/ledger directory scanned by `TokenLabEngine` and `antigravity` adapter. |
 | `KESTREL_ADAPTERS` | all registered | Comma-separated filter of active adapters (`antigravity`, `claude_code`, `codex`, `gemini_cli`, `proxy`). |

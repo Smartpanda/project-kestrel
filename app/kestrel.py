@@ -23,9 +23,21 @@ if str(APP_DIR) not in sys.path:
 
 from adapters import REGISTRY  # noqa: E402
 from alerts import alert_config_summary  # noqa: E402
-from security import is_loopback_host, load_or_create_token  # noqa: E402
+import dyad  # noqa: E402
+from security import is_loopback_host, load_or_create_token, read_existing_token  # noqa: E402
 
 DEFAULT_HOST = "127.0.0.1:4242"
+
+
+def _default_server_url() -> str:
+    env_url = os.environ.get("KESTREL_HYPE_URL", "").strip()
+    if env_url:
+        return env_url.rstrip("/")
+    host = os.environ.get("KESTREL_HYPE_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    port = os.environ.get("KESTREL_HYPE_PORT", "4242").strip() or "4242"
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"http://{host}:{port}"
 
 
 def _default_run_dir() -> pathlib.Path:
@@ -162,6 +174,11 @@ def _print_usage() -> None:
         "  launch [options]           Ensure server is running and open the dashboard\n"
         "  pair [options]             Print pairing URL (and optional UTF-8 QR via qrencode)\n"
         "  adapters doctor [--json]   Probe all telemetry adapters in REGISTRY\n"
+        "  mcp [options]              Run JSON-RPC 2.0 MCP stdio server (pulse/fleet/grade)\n"
+        "  pulse [--json]             Print compact live-or-offline flight pulse prescription\n"
+        "  fleet [--json]             Print compact fleet & subagent cap prescription\n"
+        "  grade [--json] [--window]  Print rubric v2 flight grade prescription (24h|7d|30d)\n"
+        "  trim [options]             Read or set dyad glide/gate/whisper trim controls\n"
         "  proxy [args...]            Run the opt-in OpenAI-compatible logging proxy (proxy.py)"
     )
 
@@ -393,6 +410,270 @@ def _cmd_adapters(argv: list[str]) -> int:
     return 0
 
 
+def _cmd_mcp(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="kestrel.py mcp",
+        description="Run the Project Kestrel JSON-RPC 2.0 MCP server over stdio.",
+    )
+    parser.add_argument("--run-dir", default=None, help="Override Kestrel runtime directory.")
+    parser.add_argument("--url", default=None, help="Override live Kestrel server base URL.")
+    args = parser.parse_args(argv)
+    run_dir = pathlib.Path(args.run_dir).expanduser() if args.run_dir else _default_run_dir()
+    live_url = (args.url or _default_server_url()).rstrip("/")
+    return dyad.run_mcp_stdio(run_dir, live_url=live_url)
+
+
+def _cmd_pulse(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="kestrel.py pulse",
+        description="Print compact live-or-offline Kestrel flight pulse prescription.",
+    )
+    parser.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+    parser.add_argument("--offline", action="store_true", help="Skip live server query and read local files only.")
+    parser.add_argument("--conversation", default=None, help="Target conversation ID.")
+    parser.add_argument("--run-dir", default=None, help="Override Kestrel runtime directory.")
+    parser.add_argument("--url", default=None, help="Override live Kestrel server base URL.")
+    args = parser.parse_args(argv)
+    run_dir = pathlib.Path(args.run_dir).expanduser() if args.run_dir else _default_run_dir()
+    live_url = (args.url or _default_server_url()).rstrip("/")
+    res = dyad.kestrel_pulse(
+        run_dir,
+        conversation_id=args.conversation,
+        live_url=None if args.offline else live_url,
+        prefer_live=not args.offline,
+    )
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(res["summary"])
+    return 0
+
+
+def _cmd_fleet(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="kestrel.py fleet",
+        description="Print compact live-or-offline Kestrel fleet & subagent cap prescription.",
+    )
+    parser.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+    parser.add_argument("--offline", action="store_true", help="Skip live server query and read local files only.")
+    parser.add_argument("--run-dir", default=None, help="Override Kestrel runtime directory.")
+    parser.add_argument("--url", default=None, help="Override live Kestrel server base URL.")
+    args = parser.parse_args(argv)
+    run_dir = pathlib.Path(args.run_dir).expanduser() if args.run_dir else _default_run_dir()
+    live_url = (args.url or _default_server_url()).rstrip("/")
+    res = dyad.kestrel_fleet(
+        run_dir,
+        live_url=None if args.offline else live_url,
+        prefer_live=not args.offline,
+    )
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(res["summary"])
+    return 0
+
+
+_GRADE_WINDOWS: dict[str, int] = {"24h": 1, "7d": 7, "30d": 30}
+
+
+def _cmd_grade(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="kestrel.py grade",
+        description="Print compact rubric v2 flight grade prescription.",
+    )
+    parser.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+    parser.add_argument(
+        "--window",
+        choices=("24h", "7d", "30d"),
+        default="7d",
+        help="Evaluation window (default: 7d).",
+    )
+    parser.add_argument("--offline", action="store_true", help="Skip live server query and read local files only.")
+    parser.add_argument("--run-dir", default=None, help="Override Kestrel runtime directory.")
+    parser.add_argument("--url", default=None, help="Override live Kestrel server base URL.")
+    args = parser.parse_args(argv)
+    run_dir = pathlib.Path(args.run_dir).expanduser() if args.run_dir else _default_run_dir()
+    live_url = (args.url or _default_server_url()).rstrip("/")
+    res = dyad.kestrel_grade(
+        run_dir,
+        days=_GRADE_WINDOWS[args.window],
+        live_url=None if args.offline else live_url,
+        prefer_live=not args.offline,
+    )
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(res["summary"])
+    return 0
+
+
+def _clean_http_error(exc: urllib.error.HTTPError) -> str:
+    raw = ""
+    try:
+        raw = exc.read(2048).decode("utf-8", errors="replace")
+    except OSError:
+        raw = ""
+    detail = ""
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict) and parsed.get("error"):
+                detail = str(parsed["error"])
+            else:
+                detail = raw
+        except (json.JSONDecodeError, ValueError):
+            detail = raw
+    if not detail:
+        detail = str(exc.reason or exc)
+    cleaned = dyad._collapse_ws(detail)[:160]
+    hint = ""
+    if exc.code in (401, 403):
+        hint = " (check auth token in --run-dir)"
+    elif exc.code == 503:
+        hint = " (dyad lock busy; retry)"
+    return f"{cleaned}{hint}"
+
+
+def _cmd_trim(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="kestrel.py trim",
+        description="Inspect or update human-AI dyad glide, gate directive, and whisper trim.",
+    )
+    parser.add_argument("--glide", default=None, help=f"Set glide_override ({'|'.join(dyad.GLIDE_OVERRIDES)}).")
+    parser.add_argument("--gate", default=None, help=f"Set gate_directive ({'|'.join(dyad.GATE_DIRECTIVES)}).")
+    parser.add_argument("--whisper", default=None, help=f"Queue one-shot whisper (<= {dyad.MAX_WHISPER_CHARS} chars).")
+    parser.add_argument("--clear-whisper", action="store_true", help="Clear any active whisper.")
+    parser.add_argument("--offline", action="store_true", help="Read/write local dyad_state.json without HTTP.")
+    parser.add_argument("--diagnose", action="store_true", help="Include dyad diagnostics and recovery hint.")
+    parser.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+    parser.add_argument("--run-dir", default=None, help="Override Kestrel runtime directory.")
+    parser.add_argument("--url", default=None, help="Override live Kestrel server base URL.")
+    args = parser.parse_args(argv)
+
+    run_dir = pathlib.Path(args.run_dir).expanduser() if args.run_dir else _default_run_dir()
+    live_url = (args.url or _default_server_url()).rstrip("/")
+
+    patch: dict[str, Any] = {}
+    if args.glide is not None:
+        patch["glide_override"] = args.glide
+    if args.gate is not None:
+        patch["gate_directive"] = args.gate
+    if args.whisper is not None:
+        patch["whisper"] = args.whisper
+    if args.clear_whisper:
+        patch["clear_whisper"] = True
+
+    def _auth_headers() -> dict[str, str]:
+        headers = {"Accept": "application/json"}
+        try:
+            tok = read_existing_token(run_dir)
+            if tok:
+                headers["Authorization"] = f"Bearer {tok}"
+        except OSError:
+            pass
+        return headers
+
+    def _fmt_trim(
+        state: dict[str, Any],
+        source: str,
+        changed: bool | None = None,
+        fallback_reason: str | None = None,
+    ) -> None:
+        diag = dyad.get_dyad_diagnostics(run_dir) if args.diagnose else None
+        if args.json:
+            out: dict[str, Any] = {"ok": True, "source": source, "dyad": state}
+            if changed is not None:
+                out["changed"] = changed
+            if fallback_reason:
+                out["fallback_reason"] = fallback_reason
+            if diag is not None:
+                out["diagnostics"] = diag
+            print(json.dumps(out, indent=2))
+            return
+        w = state.get("whisper") or {}
+        w_part = f' whisper[{w.get("status", "none")}]="{w.get("text", "")}"' if w.get("text") else ""
+        chg_part = f" changed={str(changed).lower()}" if changed is not None else ""
+        print(
+            f"KESTREL TRIM [{source}] rev={state.get('trim_rev', 0)} "
+            f"glide={state.get('glide_override', 'AUTO')} "
+            f"gate={state.get('gate_directive', 'RUN')}{w_part}{chg_part}"
+        )
+        if diag is not None:
+            status = "ok" if diag.get("ok") else "degraded"
+            if diag.get("corrupt_quarantined") and not diag.get("state_exists"):
+                st_label = "quarantined"
+            elif diag.get("state_exists"):
+                st_label = "ok"
+            else:
+                st_label = "missing"
+            warns = ",".join(diag.get("warnings") or []) or "none"
+            hint = str(diag.get("recovery_hint") or "")
+            hint_part = f' hint="{hint}"' if hint else ""
+            print(
+                f"KESTREL DIAG status={status} lock={diag.get('lock_status', 'unknown')} "
+                f"state={st_label} convs={diag.get('tracked_conversations', 0)} "
+                f"warnings={warns}{hint_part}"
+            )
+
+    fallback_reason: str | None = None
+    if not patch:
+        if not args.offline:
+            req = urllib.request.Request(f"{live_url}/api/dyad", headers=_auth_headers(), method="GET")
+            try:
+                with urllib.request.urlopen(req, timeout=1.0) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    if isinstance(data, dict) and isinstance(data.get("dyad"), dict):
+                        _fmt_trim(data["dyad"], "live")
+                        return 0
+            except urllib.error.HTTPError as exc:
+                fallback_reason = f"live_http_{exc.code}"
+            except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
+                fallback_reason = "live_unreachable"
+        try:
+            offline_state = dyad.get_public_dyad_state(run_dir)
+        except OSError as exc:
+            sys.stderr.write(f"kestrel.py trim: {dyad._collapse_ws(str(exc))}\n")
+            return 2
+        _fmt_trim(offline_state, "offline", fallback_reason=fallback_reason)
+        return 0
+
+    if not args.offline:
+        headers = _auth_headers()
+        headers["Content-Type"] = "application/json"
+        headers["Origin"] = live_url
+        req = urllib.request.Request(
+            f"{live_url}/api/dyad/trim",
+            data=json.dumps(patch, separators=(",", ":")).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=1.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("dyad"), dict):
+                    _fmt_trim(data["dyad"], "live", bool(data.get("changed", False)))
+                    return 0
+        except urllib.error.HTTPError as exc:
+            if exc.code in (404, 502, 504):
+                fallback_reason = f"live_http_{exc.code}"
+            else:
+                sys.stderr.write(f"kestrel.py trim: HTTP {exc.code}: {_clean_http_error(exc)}\n")
+                return 2
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
+            fallback_reason = "live_unreachable"
+
+    try:
+        state, changed = dyad.update_trim(run_dir, patch)
+    except dyad.DyadLockError as exc:
+        sys.stderr.write(f"kestrel.py trim: {dyad._collapse_ws(str(exc))} — retry once concurrent update finishes\n")
+        return 2
+    except (ValueError, OSError) as exc:
+        sys.stderr.write(f"kestrel.py trim: {dyad._collapse_ws(str(exc))}\n")
+        return 2
+    _fmt_trim(state, "offline", changed, fallback_reason=fallback_reason)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help"):
@@ -408,6 +689,16 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_pair(rest)
     if cmd == "adapters":
         return _cmd_adapters(rest)
+    if cmd == "mcp":
+        return _cmd_mcp(rest)
+    if cmd == "pulse":
+        return _cmd_pulse(rest)
+    if cmd == "fleet":
+        return _cmd_fleet(rest)
+    if cmd == "grade":
+        return _cmd_grade(rest)
+    if cmd == "trim":
+        return _cmd_trim(rest)
     if cmd == "proxy":
         return _cmd_proxy(rest)
 
