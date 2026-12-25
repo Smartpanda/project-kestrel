@@ -20,6 +20,7 @@ FORBIDDEN_PNG_CHUNKS = {b"tEXt", b"iTXt", b"zTXt", b"eXIf"}
 REQUIRED_PNGS = (
     "docs/assets/hud-telemetry.png",
     "docs/assets/token-lab-helios.png",
+    "docs/assets/token-lab-matrix.png",
     "docs/assets/bay05-merkaba-chladni.png",
 )
 REQUIRED_ROUTES = (

@@ -1658,32 +1658,90 @@
     const q = state.quota || {};
     const list = $("tlQuotaList");
     const planTag = $("tlQuotaPlan");
-    if (planTag) planTag.textContent = q.plan ? `PLAN: ${String(q.plan).toUpperCase()}` : "LIVE POOLS";
+    const titleEl = $("tlQuotaTitle");
+    const isLocalTelemetry = Boolean(q.telemetry_only) || String(q.plan || "").toLowerCase() === "local-telemetry";
+    const groupEntries = Array.isArray(q.groups)
+      ? q.groups
+      : (q.groups && typeof q.groups === "object" ? Object.values(q.groups) : []);
+    const total24h = q.total_tokens_24h != null
+      ? Math.max(0, safeNum(q.total_tokens_24h, 0))
+      : groupEntries.reduce((acc, g) => acc + Math.max(0, safeNum(g && (g.tokens_24h ?? g.tokens), 0)), 0);
+
+    if (titleEl) titleEl.textContent = isLocalTelemetry ? "24H TOKEN BURN / SHARE" : "LIVE QUOTA POOLS";
+    if (planTag) {
+      planTag.textContent = isLocalTelemetry
+        ? `LOCAL-TELEMETRY · ${formatCompact(total24h)} TOK / 24H`
+        : (q.plan ? `PLAN: ${String(q.plan).toUpperCase()}` : "LIVE POOLS");
+    }
     if (!list) return;
 
     const items = [];
-    const pushEntry = (label, raw, kind) => {
-      if (!raw || typeof raw !== "object") return;
-      const pct = safeNum(
-        raw.remaining_pct ?? raw.pct_remaining ?? (raw.used_pct != null ? 100 - safeNum(raw.used_pct) : null) ??
-        (raw.remaining != null && raw.limit ? (safeNum(raw.remaining) / Math.max(1, safeNum(raw.limit))) * 100 : 0)
-      );
-      const reset = raw.reset_at ?? raw.resets_at ?? raw.reset_in ?? raw.reset ?? "";
-      items.push({ label: String(label || raw.name || raw.id || "POOL"), pct: Math.max(0, Math.min(100, pct)), reset, kind });
-    };
+    if (isLocalTelemetry) {
+      const pushTelemetryEntry = (label, raw) => {
+        if (!raw || typeof raw !== "object") return;
+        const resolvedLabel = String(label || raw.label || raw.name || raw.id || raw.model || "OTHER");
+        const tokens24h = Math.max(0, safeNum(raw.tokens_24h ?? raw.tokens, 0));
+        const sharePct = Math.max(
+          0,
+          Math.min(
+            100,
+            raw.share_pct != null
+              ? safeNum(raw.share_pct, 0)
+              : (total24h > 0 ? (tokens24h / total24h) * 100 : 0)
+          )
+        );
+        const famKey = String(raw.family || resolvedLabel).toUpperCase();
+        const famMeta = FAMILIES.find((f) => f.key.toUpperCase() === famKey);
+        const color = tokens24h > 0
+          ? (famMeta ? famMeta.color : "var(--tl-accent, #00b4cc)")
+          : "rgba(255,255,255,0.22)";
+        items.push({
+          label: resolvedLabel,
+          tokens24h,
+          pct: sharePct,
+          reset: "",
+          kind: `24H · ${formatCompact(tokens24h)} TOK`,
+          barColor: color,
+          dialColor: color,
+          telemetry: true
+        });
+      };
 
-    const ingestCollection = (coll, kind) => {
-      if (!coll) return;
-      if (Array.isArray(coll)) {
-        coll.forEach((entry) => pushEntry(entry.name || entry.label || entry.id || entry.model, entry, kind));
-      } else if (typeof coll === "object") {
-        Object.entries(coll).forEach(([k, v]) => pushEntry(k, v, kind));
-      }
-    };
+      const ingestTelemetry = (coll) => {
+        if (!coll) return;
+        if (Array.isArray(coll)) {
+          coll.forEach((entry) => pushTelemetryEntry(entry.label || entry.name || entry.id || entry.model, entry));
+        } else if (typeof coll === "object") {
+          Object.entries(coll).forEach(([k, v]) => pushTelemetryEntry(k, v));
+        }
+      };
 
-    ingestCollection(q.pools, "POOL");
-    ingestCollection(q.groups, "GROUP");
-    if (items.length === 0) ingestCollection(q.models, "MODEL");
+      ingestTelemetry(q.groups);
+      if (items.length === 0) ingestTelemetry(q.models);
+    } else {
+      const pushEntry = (label, raw, kind) => {
+        if (!raw || typeof raw !== "object") return;
+        const pct = safeNum(
+          raw.remaining_pct ?? raw.pct_remaining ?? (raw.used_pct != null ? 100 - safeNum(raw.used_pct) : null) ??
+          (raw.remaining != null && raw.limit ? (safeNum(raw.remaining) / Math.max(1, safeNum(raw.limit))) * 100 : 0)
+        );
+        const reset = raw.reset_at ?? raw.resets_at ?? raw.reset_in ?? raw.reset ?? "";
+        items.push({ label: String(label || raw.name || raw.id || "POOL"), pct: Math.max(0, Math.min(100, pct)), reset, kind, telemetry: false });
+      };
+
+      const ingestCollection = (coll, kind) => {
+        if (!coll) return;
+        if (Array.isArray(coll)) {
+          coll.forEach((entry) => pushEntry(entry.name || entry.label || entry.id || entry.model, entry, kind));
+        } else if (typeof coll === "object") {
+          Object.entries(coll).forEach(([k, v]) => pushEntry(k, v, kind));
+        }
+      };
+
+      ingestCollection(q.pools, "POOL");
+      ingestCollection(q.groups, "GROUP");
+      if (items.length === 0) ingestCollection(q.models, "MODEL");
+    }
 
     if (items.length === 0) {
       list.innerHTML = `<div class="tl-empty">NO QUOTA POOLS REPORTED</div>`;
@@ -1692,19 +1750,21 @@
 
     quotaTargets.length = 0;
     list.innerHTML = items.slice(0, 12).map((item, idx) => {
-      const cls = item.pct < 15 ? "is-danger" : (item.pct < 35 ? "is-warn" : "");
-      const strokeVar = cls === "is-danger" ? "var(--tl-danger)" : (cls === "is-warn" ? "var(--tl-warn)" : "var(--tl-ok)");
+      const cls = item.telemetry ? "" : (item.pct < 15 ? "is-danger" : (item.pct < 35 ? "is-warn" : ""));
+      const fillStyle = item.telemetry
+        ? `width:${item.pct.toFixed(1)}%;background:${item.barColor};`
+        : `width:${item.pct.toFixed(1)}%;`;
       return `
         <div class="tl-quota-item">
           <div class="tl-quota-row">
             <svg class="tl-quota-dial" id="tlQuotaDial_${idx}" width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"></svg>
             <div class="tl-quota-body">
               <div class="tl-quota-head">
-                <span class="tl-quota-name">${escapeHtml(item.label)} <span class="tl-meta">[${item.kind}]</span></span>
+                <span class="tl-quota-name">${escapeHtml(item.label)} <span class="tl-meta">[${escapeHtml(item.kind)}]</span></span>
                 <span class="tl-quota-pct ${cls}" id="tlQuotaPct_${idx}">${formatPct(item.pct)}</span>
               </div>
               <div class="tl-quota-bar">
-                <div class="tl-quota-bar-fill ${cls}" style="width:${item.pct.toFixed(1)}%;"></div>
+                <div class="tl-quota-bar-fill ${cls}" style="${fillStyle}"></div>
               </div>
               ${item.reset ? `<div class="tl-quota-reset">RESET: ${escapeHtml(formatTimestamp(item.reset))}</div>` : ""}
             </div>
@@ -1714,7 +1774,9 @@
     }).join("");
 
     items.slice(0, 12).forEach((item, idx) => {
-      const strokeVar = item.pct < 15 ? "var(--tl-danger)" : (item.pct < 35 ? "var(--tl-warn)" : "var(--tl-ok)");
+      const strokeVar = item.telemetry
+        ? item.dialColor
+        : (item.pct < 15 ? "var(--tl-danger)" : (item.pct < 35 ? "var(--tl-warn)" : "var(--tl-ok)"));
       const dial = buildMiniDialSvg(`tlQuotaDial_${idx}`, 40, 15, strokeVar);
       const pctEl = $(`tlQuotaPct_${idx}`);
       if (dial) {

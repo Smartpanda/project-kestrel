@@ -1,6 +1,6 @@
 # Project Kestrel
 
-> **`v1.0.0`** · MIT License · Python 3.9+ Stdlib · Zero Runtime NPM Deps · macOS / Linux / Windows
+> **`v1.0.1`** · MIT License · Python 3.9+ Stdlib · Zero Runtime NPM Deps · macOS / Linux / Windows
 
 Project Kestrel is a local-first telemetry cockpit and deterministic hook-enforced context stack for agentic coding workflows. It pairs a zero-dependency HTTP/SSE HUD (`app/`) with a portable efficiency skill stack (`stack/`) so runaway context bloat is caught at the tool boundary instead of paid for on every subsequent turn.
 
@@ -15,12 +15,16 @@ Most multi-turn agent waste is structural: unguarded conversations accumulate to
 | ![Project Kestrel Live Telemetry HUD](docs/assets/hud-telemetry.png) | ![Project Kestrel Helios Token Lab](docs/assets/token-lab-helios.png) |
 | Live SSE flight deck tracking active model tier, context-envelope gauge (`65k / 85k / 110k / 120k`), pinned chat routing, and subagent leaf state. | Multi-node token analytics (`workstation-linux` & `laptop-macos-m5`), model-family distribution, Anti-Cobra v2 rubric grade, and `Delta_G` glide-path telemetry. |
 
-| Bay-05 Kinetic Instrument (`/toys/merkaba-chladni.html`) |
-| :---: |
-| ![Bay-05 Merkaba Chladni Kinetic Instrument](docs/assets/bay05-merkaba-chladni.png) |
-| Offline `local_fallback` mathematical instrument (`merkaba-chladni.js`) with occlusion-aware pause scheduling and zero external asset dependencies. |
+| Matrix & Flight Ledger (`02` / `03`) | Bay-05 Kinetic Instrument (`/toys/merkaba-chladni.html`) |
+| :---: | :---: |
+| ![Project Kestrel Token Lab Matrix and Ledger](docs/assets/token-lab-matrix.png) | ![Bay-05 Merkaba Chladni Kinetic Instrument](docs/assets/bay05-merkaba-chladni.png) |
+| `LOCAL-TELEMETRY` 24h Token Burn / Share meters, 9-family distribution matrix, and per-flight context sparklines. | Offline `local_fallback` mathematical instrument (`merkaba-chladni.js`) with occlusion-aware pause scheduling and zero external asset dependencies. |
 
 ---
+
+## What's New in `v1.0.1`
+
+- **`LOCAL-TELEMETRY` 24h Token Burn / Share Meters:** Token Lab now displays per-family 24-hour token burn and percentage share meters (`telemetry_only: true`) whenever no external quota pool feed is attached, alongside refreshed `v1.0.1` Helios previews.
 
 ## What's New in `v1.0.0`
 

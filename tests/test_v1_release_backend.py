@@ -188,6 +188,34 @@ class TestV1ReleaseBackend(unittest.TestCase):
         self.assertIn("/api/glance", banner)
         self.assertIn("/api/models", banner)
 
+    def test_get_quota_local_telemetry_shares_and_decouples_live_state(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = pathlib.Path(td)
+            engine = token_lab_engine.TokenLabEngine(
+                gemini_dir=tmp_path / "gemini",
+                run_dir=tmp_path / "run",
+                toys_dir=APP_DIR / "toys",
+                upstream_url="",
+            )
+            fake_usage = {
+                "recent_family_totals": {"CARBON": 3000, "NEON": 1000, "HELIUM": 0},
+                "model_stats": [],
+                "rubric_v2": {"glide_path": {"quota_used_pct": 12.5, "hours_to_reset": 8.0, "mode": "CRUISE"}},
+            }
+            with mock.patch.object(engine, "get_usage", return_value=fake_usage):
+                q = engine.get_quota(live_state={"quota_pct": 97.0})
+
+            self.assertTrue(q["ok"])
+            self.assertEqual(q["plan"], "local-telemetry")
+            self.assertTrue(q["telemetry_only"])
+            self.assertEqual(q["total_tokens_24h"], 4000)
+            self.assertEqual(q["pools"][0]["used_pct"], 12.5)
+            self.assertEqual(q["pools"][0]["remaining_pct"], 87.5)
+            by_id = {g["id"]: g for g in q["groups"]}
+            self.assertEqual(by_id["carbon"]["share_pct"], 75.0)
+            self.assertEqual(by_id["neon"]["share_pct"], 25.0)
+            self.assertEqual(by_id["helium"]["share_pct"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

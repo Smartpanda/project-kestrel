@@ -813,16 +813,20 @@ class TokenLabEngine:
         rubric = usage.get("rubric_v2") or {}
         glide = rubric.get("glide_path") or {}
         used_pct = _safe_float(glide.get("quota_used_pct"))
-        if isinstance(live_state, dict) and live_state.get("quota_pct") is not None:
-            used_pct = max(0.0, min(100.0, _safe_float(live_state.get("quota_pct"))))
         remaining_pct = round(max(0.0, 100.0 - used_pct), 1)
         reset_h = _safe_float(glide.get("hours_to_reset"), 12.0)
 
         recent = usage.get("recent_family_totals") or {}
+        total_tokens_24h = sum(max(0, _safe_int(v)) for v in recent.values())
         groups = []
         for fam in MODEL_CATALOG:
             tok = _safe_int(recent.get(fam))
             if tok > 0 or fam in ("CARBON", "NEON", "HELIUM", "HYDROGEN", "CLAUDE", "FLASH"):
+                share_pct = (
+                    round((tok / total_tokens_24h) * 100.0, 1)
+                    if total_tokens_24h > 0 and tok > 0
+                    else 0.0
+                )
                 groups.append(
                     {
                         "id": fam.lower(),
@@ -830,6 +834,7 @@ class TokenLabEngine:
                         "tokens_24h": tok,
                         "used_pct": round(min(100.0, (tok / 2_000_000.0) * 100.0), 1),
                         "remaining_pct": round(max(0.0, 100.0 - min(100.0, (tok / 2_000_000.0) * 100.0)), 1),
+                        "share_pct": share_pct,
                     }
                 )
 
@@ -846,6 +851,8 @@ class TokenLabEngine:
         return {
             "ok": True,
             "plan": "local-telemetry",
+            "telemetry_only": True,
+            "total_tokens_24h": total_tokens_24h,
             "fetched": _now_iso(),
             "pools": [
                 {
