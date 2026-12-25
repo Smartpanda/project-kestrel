@@ -6560,6 +6560,10 @@
     } else if (!silent && prevState !== state && (state === "THINKING" || state === "EXECUTING")) {
       playStateCue(state);
     }
+
+    if (typeof syncLatchedRunBoundary === "function") {
+      syncLatchedRunBoundary(store.state);
+    }
   }
 
   function resetCounters() {
@@ -6580,6 +6584,8 @@
     }
     store.demoAgentsActive = false;
     ingestAgents(null, "IDLE");
+    if (typeof clearLatchedGrainMix === "function") clearLatchedGrainMix();
+    if (typeof syncGrainTiers === "function") syncGrainTiers();
     renderOpPipeline(store.state);
     renderQuota();
     renderCounters();
@@ -8727,6 +8733,11 @@
     oy: 0
   };
 
+  const GRAIN_TIER_COUNT = TIER_KEYS.length;
+  const _grainScratchRaw = new Int32Array(GRAIN_TIER_COUNT);
+  const _prevTierCounts = new Int32Array(GRAIN_TIER_COUNT);
+  const _grainTierRanges = new Int32Array(GRAIN_TIER_COUNT);
+
   const cymatics = {
     prevMode: makeModeState(CHLADNI_MODES.IDLE),
     currMode: makeModeState(CHLADNI_MODES.IDLE),
@@ -8742,7 +8753,10 @@
     execToggle: 0,
     isSubagent: false,
     lastFrameMs: 0,
-    tierCounts: new Int32Array(TIER_KEYS.length),
+    tierCounts: new Int32Array(GRAIN_TIER_COUNT),
+    latchedTierRaw: new Int32Array(GRAIN_TIER_COUNT),
+    hasLatchedMix: false,
+    runEndedSinceLatch: false,
     rngState: 0x4b535452,
     recircIdx: 0
   };
@@ -8792,58 +8806,129 @@
     }
   }
 
+  function clearLatchedGrainMix() {
+    cymatics.latchedTierRaw.fill(0);
+    cymatics.hasLatchedMix = false;
+    cymatics.runEndedSinceLatch = false;
+  }
+
+  function syncLatchedRunBoundary(effectiveState) {
+    if (!cymatics.hasLatchedMix) return;
+    const st = String(effectiveState || store.state || "").toUpperCase();
+    const ag = store.agents;
+    const total = ag ? Math.max(0, Number(ag.running_total) || 0) : 0;
+    if (total <= 0 && (st === "COMPLETE" || st === "IDLE")) {
+      cymatics.runEndedSinceLatch = true;
+    } else if (cymatics.runEndedSinceLatch && (st === "THINKING" || st === "EXECUTING" || st === "SUBAGENT")) {
+      clearLatchedGrainMix();
+      syncGrainTiers();
+    }
+  }
+
   function syncGrainTiers() {
     const ag = store.agents;
     const total = ag ? (ag.running_total || 0) : 0;
     const counts = cymatics.tierCounts;
-    for (let t = 0; t < 6; t++) counts[t] = 0;
-
-    if (!ag || total <= 0 || !ag.tier_counts) {
-      gTier.fill(0);
-      counts[0] = GRAIN_COUNT;
-      return;
+    const nTiers = GRAIN_TIER_COUNT;
+    const lastTier = Math.max(0, nTiers - 1);
+    for (let t = 0; t < nTiers; t++) {
+      _prevTierCounts[t] = counts[t];
+      counts[t] = 0;
     }
 
-    const tc = ag.tier_counts;
+    let liveSum = 0;
+    let liveKinds = 0;
+    if (ag && total > 0 && ag.tier_counts) {
+      const tc = ag.tier_counts;
+      for (let t = 0; t < nTiers; t++) {
+        const v = Math.max(0, Math.round(Number(tc[TIER_KEYS[t]]) || 0));
+        _grainScratchRaw[t] = v;
+        if (v > 0) {
+          liveSum += v;
+          liveKinds += 1;
+        }
+      }
+    } else {
+      _grainScratchRaw.fill(0);
+    }
+
+    if (liveSum > 0 && cymatics.runEndedSinceLatch) {
+      clearLatchedGrainMix();
+    }
+
+    let useLatched = false;
+    if (liveKinds >= 2) {
+      if (cymatics.hasLatchedMix) {
+        let latchedSum = 0;
+        let isStrictSubset = true;
+        for (let t = 0; t < nTiers; t++) {
+          const lv = cymatics.latchedTierRaw[t];
+          latchedSum += lv;
+          if (_grainScratchRaw[t] > lv) isStrictSubset = false;
+        }
+        if (isStrictSubset && liveSum < latchedSum) {
+          useLatched = true;
+        }
+      }
+      if (!useLatched) {
+        for (let t = 0; t < nTiers; t++) cymatics.latchedTierRaw[t] = _grainScratchRaw[t];
+        cymatics.hasLatchedMix = true;
+        cymatics.runEndedSinceLatch = false;
+      }
+    } else {
+      if (liveSum <= 0 && cymatics.hasLatchedMix && (store.state === "COMPLETE" || store.state === "IDLE")) {
+        cymatics.runEndedSinceLatch = true;
+      }
+      if (cymatics.hasLatchedMix) {
+        useLatched = true;
+      }
+    }
+
+    const src = useLatched ? cymatics.latchedTierRaw : _grainScratchRaw;
     let sum = 0;
-    const raw = new Array(TIER_KEYS.length).fill(0);
-    for (let t = 0; t < TIER_KEYS.length; t++) {
-      const v = Math.max(0, Number(tc[TIER_KEYS[t]]) || 0);
-      raw[t] = v;
-      sum += v;
-    }
+    for (let t = 0; t < nTiers; t++) sum += src[t];
+
     if (sum <= 0) {
       gTier.fill(0);
       counts[0] = GRAIN_COUNT;
-      return;
+    } else {
+      let assigned = 0;
+      for (let t = 0; t < lastTier; t++) {
+        const n = Math.round((src[t] / sum) * GRAIN_COUNT);
+        counts[t] = Math.min(GRAIN_COUNT - assigned, n);
+        assigned += counts[t];
+      }
+      counts[lastTier] = Math.max(0, GRAIN_COUNT - assigned);
+
+      // Interleave deterministically via gSeed stride so every tier blankets the full plate
+      let running = 0;
+      for (let t = 0; t < lastTier; t++) {
+        running += counts[t];
+        _grainTierRanges[t] = running;
+      }
+      _grainTierRanges[lastTier] = GRAIN_COUNT;
+      for (let i = 0; i < GRAIN_COUNT; i++) {
+        const slot = ((i * 733) + 19) % GRAIN_COUNT;
+        let ti = lastTier;
+        for (let t = 0; t < lastTier; t++) {
+          if (slot < _grainTierRanges[t]) {
+            ti = t;
+            break;
+          }
+        }
+        gTier[i] = ti;
+      }
     }
 
-    let assigned = 0;
-    for (let t = 0; t < 5; t++) {
-      const n = Math.round((raw[t] / sum) * GRAIN_COUNT);
-      counts[t] = Math.min(GRAIN_COUNT - assigned, n);
-      assigned += counts[t];
+    let changed = false;
+    for (let t = 0; t < nTiers; t++) {
+      if (counts[t] !== _prevTierCounts[t]) {
+        changed = true;
+        break;
+      }
     }
-    counts[5] = Math.max(0, GRAIN_COUNT - assigned);
-
-    // Interleave deterministically via gSeed stride so every tier blankets the full plate
-    const tierRanges = [
-      counts[0],
-      counts[0] + counts[1],
-      counts[0] + counts[1] + counts[2],
-      counts[0] + counts[1] + counts[2] + counts[3],
-      counts[0] + counts[1] + counts[2] + counts[3] + counts[4],
-      GRAIN_COUNT
-    ];
-    for (let i = 0; i < GRAIN_COUNT; i++) {
-      const slot = ((i * 733) + 19) % GRAIN_COUNT;
-      let ti = 5;
-      if (slot < tierRanges[0]) ti = 0;
-      else if (slot < tierRanges[1]) ti = 1;
-      else if (slot < tierRanges[2]) ti = 2;
-      else if (slot < tierRanges[3]) ti = 3;
-      else if (slot < tierRanges[4]) ti = 4;
-      gTier[i] = ti;
+    if (changed && cymatics.settled && mLayout.valid && typeof renderChladni === "function") {
+      renderChladni();
     }
   }
 
@@ -9456,6 +9541,8 @@
     rmsVelocity: Number(cymatics.rmsSpeed.toFixed(6)),
     settled: cymatics.settled,
     tierWeights: Array.from(cymatics.tierCounts),
+    latchedMultiTier: Boolean(cymatics.hasLatchedMix),
+    latchedAwaitingNextRun: Boolean(cymatics.runEndedSinceLatch),
     lastRadarCallout: anim.lastCalloutText || "",
     runningAgents: store.agents ? store.agents.running_total : 0,
     lastFrameMs: Number(cymatics.lastFrameMs.toFixed(2)),

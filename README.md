@@ -1,6 +1,6 @@
 # Project Kestrel
 
-> **`v1.0.1`** · MIT License · Python 3.9+ Stdlib · Zero Runtime NPM Deps · macOS / Linux / Windows
+> **`v1.1.0`** · MIT License · Python 3.9+ Stdlib · Zero Runtime NPM Deps · macOS / Linux / Windows
 
 Project Kestrel is a local-first telemetry cockpit and deterministic hook-enforced context stack for agentic coding workflows. It pairs a zero-dependency HTTP/SSE HUD (`app/`) with a portable efficiency skill stack (`stack/`) so runaway context bloat is caught at the tool boundary instead of paid for on every subsequent turn.
 
@@ -27,10 +27,14 @@ Most multi-turn agent waste is structural: unguarded conversations accumulate to
 
 ---
 
-## What's New in `v1.0.1`
+## What's New in `v1.1.0`
 
 - **Dual-Mode Human-AI Dyad (`app/dyad.py`, `/api/dyad`, `/api/dyad/trim`):** Shared human-operator and coding-agent flight trim (`glide_override`: `AUTO | CRUISE | CONSERVE | AFTERBURNER | STUDIO_16GB`, `gate_directive`: `RUN | WRAP_AT_GATE | EMIT_HANDOFF`, and one-shot `<=140`-char `whisper` notices) persisted atomically with file locking in `<run_dir>/dyad_state.json` (with automatic `.corrupt` quarantine recovery) and injected edge-triggered on `SessionStart` / `PreInvocation` hooks within the `<150ms` fail-open budget.
 - **Compact `<120`-Token Prescriptions & Stdio MCP Server (`app/dyad_prescriptions.py`, `app/dyad_mcp.py`):** Live-or-offline CLI commands (`kestrel.py pulse`, `kestrel.py fleet`, `kestrel.py grade --window 24h|7d|30d`, `kestrel.py trim --diagnose`) and a zero-dependency JSON-RPC 2.0 MCP stdio server (`kestrel.py mcp`, supporting NDJSON and `Content-Length` framing) exposing `kestrel_pulse`, `kestrel_fleet`, and `kestrel_grade`.
+- **Chladni Multi-Tier Sand Grain Latch (`app/index.html`):** Dynamically sized to `GRAIN_TIER_COUNT = TIER_KEYS.length` (`11` model families), holding the wave's peak multi-tier cymatic sand mix across staggered subagent teardowns, post-subagent synthesis, `COMPLETE`, and `IDLE` until the next active run or manual reset (`[R]` / Reset) without mutating live `store.agents` counters (exposed via `latchedMultiTier` and `latchedAwaitingNextRun` on `window.__kestrelMachineStats()`).
+
+## What's New in `v1.0.1`
+
 - **`LOCAL-TELEMETRY` 24h Token Burn / Share Meters:** Token Lab now displays per-family 24-hour token burn and percentage share meters (`telemetry_only: true`) whenever no external quota pool feed is attached, alongside refreshed `v1.0.1` Helios previews.
 
 ## What's New in `v1.0.0`

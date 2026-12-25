@@ -811,9 +811,9 @@ cat > "$PLIST" <<'PLIST'
 	<key>CFBundleDisplayName</key>
 	<string>Project Kestrel</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.1</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1.0.1</string>
+	<string>1.1.0</string>
 	<key>CFBundleIconFile</key>
 	<string>applet</string>
 	<key>CFBundlePackageType</key>

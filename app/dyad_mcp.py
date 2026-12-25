@@ -17,7 +17,7 @@ if str(_APP_DIR) not in sys.path:
 import dyad  # noqa: E402
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
-MCP_SERVER_INFO: dict[str, str] = {"name": "project-kestrel", "version": "1.0.0"}
+MCP_SERVER_INFO: dict[str, str] = {"name": "project-kestrel", "version": "1.1.0"}
 MAX_MCP_BODY_BYTES = 1_048_576
 MAX_MCP_HEADER_LINES = 32
 MAX_MCP_LINE_BYTES = 1_048_576
