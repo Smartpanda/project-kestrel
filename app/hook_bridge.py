@@ -1,0 +1,1092 @@
+#!/usr/bin/env python3
+"""Antigravity hook bridge -> Project Kestrel local HTTP telemetry server.
+
+Reads a hook event JSON object from stdin, pushes a compact normalized event to
+$KESTREL_HYPE_URL/event (default http://127.0.0.1:4242/event) with a 150ms
+timeout, and ALWAYS exits 0 printing exact valid protojson for the hook event.
+Stdlib-only; never raises or writes tracebacks to stdout.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import json
+import math
+import os
+import pathlib
+import re
+import sqlite3
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from typing import Any
+
+SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
+RUN_DIR = pathlib.Path(os.environ.get("KESTREL_RUN_DIR", "").strip() or (SCRIPT_DIR / ".run")).expanduser()
+HOOK_TOKENS_PATH = RUN_DIR / "hook_tokens.json"
+HOOK_TOKENS_LOCK = RUN_DIR / "hook_tokens.lock"
+TITLE_CACHE_PATH = RUN_DIR / "title_cache.json"
+
+DEFAULT_URL = "http://127.0.0.1:4242"
+HTTP_TIMEOUT_S = 0.15
+HEAD_READ_BYTES = 8 * 1024
+TAIL_READ_BYTES = 256 * 1024
+TITLE_CACHE_TTL_S = 30.0
+MAX_TRACKED_TOKEN_CONVS = 64
+
+POSSIBLE_ROOTS = (
+    os.path.expanduser("~/.gemini/antigravity"),
+    os.path.expanduser("~/.gemini/antigravity-obsidian"),
+    os.path.expanduser("~/.gemini/antigravity-cli"),
+)
+
+_SWARM_WORKER_TAG_RE = re.compile(
+    r"<swarm_worker>\s*[\s\S]*?</swarm_worker>", re.IGNORECASE
+)
+_FORKED_SWARM_MSG_RE = re.compile(
+    r"sender=coordinator\b[\s\S]{0,240}\b(?:task|shard|worker|assignment)\b",
+    re.IGNORECASE,
+)
+_USER_REQUEST_RE = re.compile(
+    r"<USER_REQUEST>(.*?)</USER_REQUEST>", re.IGNORECASE | re.DOTALL
+)
+_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
+
+
+def _protojson_allow(event_name: str) -> dict[str, Any]:
+    """Exact no-op allow protojson verified against Antigravity hook contract."""
+    if event_name in ("PreToolUse", "Stop"):
+        return {"decision": "allow"}
+    return {}
+
+
+def _clean_single_line(text: Any, max_len: int) -> str:
+    if not isinstance(text, str) or not text:
+        return ""
+    m = _USER_REQUEST_RE.search(text)
+    if m and m.group(1).strip():
+        text = m.group(1)
+    cleaned = _TAG_STRIP_RE.sub(" ", text)
+    cleaned = _WS_RE.sub(" ", cleaned).strip()
+    if len(cleaned) > max_len:
+        return cleaned[: max_len - 1].rstrip() + "…"
+    return cleaned
+
+
+def _tail_has_forked_swarm(tail: str) -> bool:
+    if not tail:
+        return False
+    for raw_line in tail.splitlines():
+        s = raw_line.strip()
+        if not s:
+            continue
+        try:
+            entry = json.loads(s)
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(entry, dict)
+            and entry.get("type") == "SYSTEM_MESSAGE"
+            and isinstance(entry.get("content"), str)
+        ):
+            content = entry["content"]
+            if (
+                ("<swarm_worker>" in content and _SWARM_WORKER_TAG_RE.search(content))
+                or (
+                    "[Message]" in content
+                    and "sender=coordinator" in content
+                    and _FORKED_SWARM_MSG_RE.search(content)
+                )
+            ):
+                return True
+    return False
+
+
+def _inspect_transcript(transcript_path: str) -> tuple[bool, int | None]:
+    """Fast head+tail peek returning (is_subagent, latest_context_tokens)."""
+    if not transcript_path:
+        return False, None
+    tp = pathlib.Path(transcript_path)
+    if not tp.is_file():
+        return False, None
+
+    is_subagent = False
+    latest_ctx: int | None = None
+    try:
+        with tp.open("rb") as fh:
+            head = fh.read(HEAD_READ_BYTES).decode("utf-8", errors="replace")
+            first_is_user: bool | None = None
+            for raw_line in head.splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                first = json.loads(line)
+                if isinstance(first, dict):
+                    first_is_user = first.get("type") == "USER_INPUT"
+                break
+            if first_is_user is False:
+                is_subagent = True
+
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            offset = max(0, size - TAIL_READ_BYTES)
+            fh.seek(offset, os.SEEK_SET)
+            raw_tail = fh.read()
+
+        if offset > 0:
+            raw_tail = raw_tail.split(b"\n", 1)[1] if b"\n" in raw_tail else b""
+        tail_text = raw_tail.decode("utf-8", errors="replace")
+
+        if not is_subagent and first_is_user is True and _tail_has_forked_swarm(tail_text):
+            is_subagent = True
+
+        for raw_line in tail_text.splitlines():
+            s = raw_line.strip()
+            if not s:
+                continue
+            try:
+                entry = json.loads(s)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            etype = entry.get("type")
+            if etype == "CHECKPOINT":
+                latest_ctx = 0
+            elif etype == "PLANNER_RESPONSE":
+                in_tok = entry.get("input_tokens") or 0
+                cache_tok = entry.get("cache_read_tokens") or 0
+                if isinstance(in_tok, (int, float)) and isinstance(cache_tok, (int, float)):
+                    total = int(in_tok) + int(cache_tok)
+                    if total > 0:
+                        latest_ctx = total
+    except (OSError, json.JSONDecodeError, ValueError):
+        return is_subagent, latest_ctx
+    return is_subagent, latest_ctx
+
+
+def _atomic_write_json(path: pathlib.Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, separators=(",", ":"))
+        os.replace(tmp_name, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+
+
+_DELEGATION_TOOLS = frozenset({"invoke_subagent", "run_workflow"})
+_DELEGATION_SETUP_TOOLS = frozenset({"schedule", "update_focus", "update_steps"})
+_PLAN_HANDOFF_TOOLS = frozenset({"exit_plan_mode", "enter_plan_mode"})
+
+
+def _lookup_db_meta(conv_id: str, transcript_path: str = "") -> tuple[str, str, int]:
+    """Return (title, parent_conversation_id, nesting_depth) from conversation_summaries.db."""
+    if not conv_id:
+        return "", "", 0
+    roots: list[str] = []
+    if transcript_path:
+        with contextlib.suppress(IndexError):
+            tp = pathlib.Path(transcript_path)
+            if len(tp.parents) >= 5:
+                roots.append(str(tp.parents[4]))
+    for r in POSSIBLE_ROOTS:
+        if r not in roots:
+            roots.append(r)
+
+    for root in roots:
+        db_path = os.path.join(root, "conversation_summaries.db")
+        if not os.path.isfile(db_path):
+            continue
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=0.2)
+            cols = {
+                str(r[1])
+                for r in conn.execute("PRAGMA table_info(conversation_summaries)").fetchall()
+                if len(r) >= 2
+            }
+            has_parent = "parent_conversation_id" in cols
+            has_depth = "nesting_depth" in cols
+            sel_cols = ["title"]
+            if has_parent:
+                sel_cols.append("parent_conversation_id")
+            if has_depth:
+                sel_cols.append("nesting_depth")
+            row = conn.execute(
+                f"SELECT {', '.join(sel_cols)} FROM conversation_summaries "
+                "WHERE conversation_id = ? LIMIT 1",
+                (conv_id,),
+            ).fetchone()
+            if row:
+                title = row[0].strip()[:140] if isinstance(row[0], str) and row[0].strip() else ""
+                idx = 1
+                parent_id = ""
+                if has_parent:
+                    raw_p = row[idx]
+                    parent_id = raw_p.strip()[:120] if isinstance(raw_p, str) and raw_p.strip() else ""
+                    idx += 1
+                nesting_depth = 0
+                if has_depth:
+                    raw_d = row[idx]
+                    if not isinstance(raw_d, bool) and isinstance(raw_d, (int, float)) and math.isfinite(raw_d):
+                        nesting_depth = max(0, int(raw_d))
+                if title or parent_id or nesting_depth > 0:
+                    return title, parent_id, nesting_depth
+        except (OSError, sqlite3.Error):
+            continue
+        finally:
+            if conn is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.close()
+    return "", "", 0
+
+
+def _lookup_db_title(conv_id: str, transcript_path: str = "") -> str:
+    title, _, _ = _lookup_db_meta(conv_id, transcript_path)
+    return title
+
+
+def _is_valid_number(val: Any) -> bool:
+    return (
+        not isinstance(val, bool)
+        and isinstance(val, (int, float))
+        and math.isfinite(val)
+    )
+
+
+def _sanitize_title_cache(loaded: Any) -> tuple[dict[str, dict[str, Any]], bool]:
+    if not isinstance(loaded, dict):
+        return {}, True
+    clean: dict[str, dict[str, Any]] = {}
+    corrupted = False
+    for k, v in loaded.items():
+        if not isinstance(k, str) or not k or not isinstance(v, dict):
+            corrupted = True
+            continue
+        title = v.get("title")
+        ts = v.get("ts")
+        if (
+            isinstance(title, str)
+            and title.strip()
+            and _is_valid_number(ts)
+            and ts >= 0
+        ):
+            clean[k] = {"title": title.strip()[:140], "ts": float(ts)}
+        else:
+            corrupted = True
+    return clean, corrupted
+
+
+def _sanitize_token_store(loaded: Any) -> tuple[dict[str, dict[str, Any]], bool]:
+    if not isinstance(loaded, dict):
+        return {}, True
+    clean: dict[str, dict[str, Any]] = {}
+    corrupted = False
+    for k, v in loaded.items():
+        if not isinstance(k, str) or not k:
+            corrupted = True
+            continue
+        if isinstance(v, dict):
+            last_tok = v.get("last_tokens")
+            ts = v.get("ts", 0)
+            if (
+                _is_valid_number(last_tok)
+                and last_tok >= 0
+                and _is_valid_number(ts)
+                and ts >= 0
+            ):
+                entry: dict[str, Any] = {"last_tokens": int(last_tok), "ts": int(ts)}
+                if isinstance(v.get("turn_delegated"), bool):
+                    entry["turn_delegated"] = v["turn_delegated"]
+                if isinstance(v.get("turn_plan_handoff"), bool):
+                    entry["turn_plan_handoff"] = v["turn_plan_handoff"]
+                if isinstance(v.get("last_subagent_tool"), str):
+                    entry["last_subagent_tool"] = v["last_subagent_tool"][:120]
+                if isinstance(v.get("last_subagent_task"), str):
+                    entry["last_subagent_task"] = v["last_subagent_task"][:280]
+                if isinstance(v.get("model_name"), str) and v["model_name"].strip():
+                    entry["model_name"] = v["model_name"].strip()[:64]
+                clean[k] = entry
+            else:
+                corrupted = True
+        elif _is_valid_number(v) and v >= 0:
+            clean[k] = {"last_tokens": int(v), "ts": 0}
+        else:
+            corrupted = True
+    return clean, corrupted
+
+
+def _resolve_chat_title(
+    conv_id: str, transcript_path: str, last_user_input: str, db_title: str = ""
+) -> str:
+    now = time.time()
+    cache: dict[str, dict[str, Any]] = {}
+    needs_heal = False
+    if conv_id:
+        if TITLE_CACHE_PATH.exists():
+            try:
+                raw_text = TITLE_CACHE_PATH.read_text(encoding="utf-8")
+                loaded = json.loads(raw_text)
+                cache, needs_heal = _sanitize_title_cache(loaded)
+            except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+                cache = {}
+                needs_heal = not TITLE_CACHE_PATH.is_dir()
+
+        entry = cache.get(conv_id)
+        if isinstance(entry, dict):
+            cached_title = entry.get("title")
+            cached_ts = entry.get("ts", 0)
+            if (
+                isinstance(cached_title, str)
+                and cached_title.strip()
+                and _is_valid_number(cached_ts)
+                and (now - cached_ts) < TITLE_CACHE_TTL_S
+            ):
+                if needs_heal:
+                    with contextlib.suppress(OSError):
+                        _atomic_write_json(TITLE_CACHE_PATH, cache)
+                return cached_title.strip()[:140]
+
+        resolved_db_title = db_title or _lookup_db_title(conv_id, transcript_path)
+        if resolved_db_title:
+            cleaned = _clean_single_line(resolved_db_title, 140)
+            if cleaned:
+                cache[conv_id] = {"title": cleaned, "ts": now}
+                if len(cache) > MAX_TRACKED_TOKEN_CONVS:
+                    oldest = sorted(
+                        cache.items(),
+                        key=lambda kv: float(kv[1]["ts"]),
+                    )
+                    cache = dict(oldest[-MAX_TRACKED_TOKEN_CONVS:])
+                with contextlib.suppress(OSError):
+                    _atomic_write_json(TITLE_CACHE_PATH, cache)
+                return cleaned
+
+        if needs_heal:
+            with contextlib.suppress(OSError):
+                _atomic_write_json(TITLE_CACHE_PATH, cache)
+
+    fallback_prompt = _clean_single_line(last_user_input, 64)
+    if fallback_prompt:
+        return fallback_prompt
+    return conv_id[:8] if conv_id else ""
+
+
+def _read_turn_latch(conv_id: str) -> dict[str, Any]:
+    key = conv_id or "default"
+    try:
+        loaded = json.loads(HOOK_TOKENS_PATH.read_text(encoding="utf-8"))
+        store, _ = _sanitize_token_store(loaded)
+        entry = store.get(key) or {}
+        return {
+            "turn_delegated": bool(entry.get("turn_delegated", False)),
+            "turn_plan_handoff": bool(entry.get("turn_plan_handoff", False)),
+            "last_subagent_tool": str(entry.get("last_subagent_tool") or "")[:120],
+            "last_subagent_task": str(entry.get("last_subagent_task") or "")[:280],
+            "model_name": str(entry.get("model_name") or "")[:64],
+        }
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+        return {
+            "turn_delegated": False,
+            "turn_plan_handoff": False,
+            "last_subagent_tool": "",
+            "last_subagent_task": "",
+            "model_name": "",
+        }
+
+
+def _update_turn_store(
+    conv_id: str,
+    context_tokens: int | None,
+    latch_updates: dict[str, Any] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Atomically update last_tokens and per-conversation turn latch; return (delta, latch)."""
+    key = conv_id or "default"
+    lock_fh = None
+    default_latch = {
+        "turn_delegated": False,
+        "turn_plan_handoff": False,
+        "last_subagent_tool": "",
+        "last_subagent_task": "",
+        "model_name": "",
+    }
+    try:
+        RUN_DIR.mkdir(parents=True, exist_ok=True)
+        lock_fh = open(HOOK_TOKENS_LOCK, "a+", encoding="utf-8")
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+
+        store: dict[str, dict[str, Any]] = {}
+        try:
+            loaded = json.loads(HOOK_TOKENS_PATH.read_text(encoding="utf-8"))
+            store, _ = _sanitize_token_store(loaded)
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+            store = {}
+
+        prev_entry = dict(store.get(key) or {})
+        prev_tokens = int(prev_entry.get("last_tokens", 0))
+        if context_tokens is not None:
+            safe_ctx = max(0, int(context_tokens))
+            delta = max(0, safe_ctx - prev_tokens)
+            prev_entry["last_tokens"] = safe_ctx
+        else:
+            delta = 0
+            prev_entry["last_tokens"] = prev_tokens
+        prev_entry["ts"] = int(time.time())
+
+        if latch_updates:
+            for lk in ("turn_delegated", "turn_plan_handoff"):
+                if lk in latch_updates:
+                    prev_entry[lk] = bool(latch_updates[lk])
+            for lk, lim in (("last_subagent_tool", 120), ("last_subagent_task", 280)):
+                if lk in latch_updates:
+                    prev_entry[lk] = str(latch_updates[lk] or "")[:lim]
+            if "model_name" in latch_updates:
+                cleaned_model = str(latch_updates["model_name"] or "").strip()[:64]
+                if cleaned_model:
+                    prev_entry["model_name"] = cleaned_model
+
+        store[key] = prev_entry
+
+        if len(store) > MAX_TRACKED_TOKEN_CONVS:
+            ordered = sorted(
+                store.items(),
+                key=lambda kv: int(kv[1].get("ts", 0)),
+            )
+            store = dict(ordered[-MAX_TRACKED_TOKEN_CONVS:])
+
+        _atomic_write_json(HOOK_TOKENS_PATH, store)
+        latch_out = {
+            "turn_delegated": bool(prev_entry.get("turn_delegated", False)),
+            "turn_plan_handoff": bool(prev_entry.get("turn_plan_handoff", False)),
+            "last_subagent_tool": str(prev_entry.get("last_subagent_tool") or "")[:120],
+            "last_subagent_task": str(prev_entry.get("last_subagent_task") or "")[:280],
+            "model_name": str(prev_entry.get("model_name") or "")[:64],
+        }
+        return delta, latch_out
+    except OSError:
+        return 0, default_latch
+    finally:
+        if lock_fh is not None:
+            with contextlib.suppress(OSError):
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+                lock_fh.close()
+
+
+def _compute_token_delta(conv_id: str, context_tokens: int) -> int:
+    """Persist per-conversation last_tokens atomically; return non-negative delta."""
+    delta, _ = _update_turn_store(conv_id, context_tokens, None)
+    return delta
+
+
+def _parse_tool_args(args: Any) -> dict[str, Any]:
+    if isinstance(args, str):
+        with contextlib.suppress(json.JSONDecodeError, ValueError):
+            args = json.loads(args)
+    return args if isinstance(args, dict) else {}
+
+
+def _is_delegation_tool(tool_name: str, args: dict[str, Any]) -> bool:
+    if tool_name in _DELEGATION_TOOLS or tool_name == "send_message":
+        return True
+    if tool_name == "swarm":
+        return str(args.get("action") or "").strip().lower() == "add"
+    return False
+
+
+def _format_delegation_task(tool_name: str, args: dict[str, Any]) -> str:
+    if tool_name == "invoke_subagent":
+        tname = _clean_single_line(args.get("TypeName") or args.get("typeName") or args.get("type") or "", 40)
+        role = _clean_single_line(args.get("Role") or args.get("role") or "", 64)
+        prompt = _clean_single_line(args.get("Prompt") or args.get("prompt") or "", 140)
+        head = f"[{tname}] {role}".strip() if tname else role
+        if head and prompt:
+            return _clean_single_line(f"{head} — {prompt}", 180)
+        return head or prompt or "invoke_subagent"
+    if tool_name == "send_message":
+        msg = _clean_single_line(args.get("Message") or args.get("message") or "", 150)
+        return _clean_single_line(f"Resume subagent -> {msg}" if msg else "Resume subagent", 180)
+    if tool_name == "swarm":
+        name = _clean_single_line(args.get("name") or args.get("Name") or "worker", 40)
+        brief = _clean_single_line(args.get("brief") or args.get("task") or args.get("prompt") or "", 130)
+        return _clean_single_line(f"[swarm] {name} — {brief}" if brief else f"[swarm] {name}", 180)
+    if tool_name == "run_workflow":
+        wf = _clean_single_line(args.get("workflow") or args.get("name") or args.get("description") or "", 140)
+        return _clean_single_line(f"[workflow] {wf}" if wf else "[workflow] running", 180)
+    return _extract_tool_task(tool_name, args)
+
+
+def _extract_tool_task(tool_name: str, args: Any) -> str:
+    if isinstance(args, str):
+        with contextlib.suppress(json.JSONDecodeError, ValueError):
+            args = json.loads(args)
+    if not isinstance(args, dict):
+        return _clean_single_line(tool_name, 140)
+
+    for key in ("toolSummary", "summary"):
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            return _clean_single_line(val, 140)
+
+    for key in ("Path", "path", "TargetFile", "file_path"):
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            base = os.path.basename(val.strip().rstrip("/"))
+            if base:
+                return _clean_single_line(base, 140)
+
+    for key in ("Role", "role"):
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            return _clean_single_line(val, 140)
+
+    for key in ("CommandLine", "command", "query", "Query", "Message"):
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            return _clean_single_line(val, 140)
+
+    return _clean_single_line(tool_name, 140)
+
+
+def classify_model_tier(model_name: str, fallback: str = "") -> str:
+    """Map model string case-insensitively to the 9-tier Project Kestrel catalog."""
+    low = str(model_name or "").strip().lower()
+    if not low:
+        return fallback
+    if "carbon" in low:
+        return "CARBON"
+    if "neon" in low:
+        return "NEON"
+    if "helium" in low:
+        return "HELIUM"
+    if "hydrogen" in low:
+        return "HYDROGEN"
+    if "argon" in low:
+        return "ARGON"
+    if any(tok in low for tok in ("claude", "opus", "sonnet", "haiku")):
+        return "CLAUDE"
+    if "flash" in low:
+        return "FLASH"
+    if any(tok in low for tok in ("ollama", "qwen", "llama", "mlx", "local")):
+        return "LOCAL"
+    return "OTHER"
+
+
+def build_event_payload(
+    hook_payload: dict[str, Any],
+    *,
+    is_subagent: bool,
+    chat_title: str,
+    context_tokens: int,
+    token_delta: int,
+    parent_conversation_id: str = "",
+    turn_latch: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Map an Antigravity hook JSON payload to a Project Kestrel POST /event payload."""
+    event_name = str(hook_payload.get("hookEventName") or "").strip()
+    conv_id = str(hook_payload.get("conversationId") or "").strip()[:120]
+    last_user_input = _clean_single_line(hook_payload.get("lastUserInput") or "", 180)
+    term_reason = str(hook_payload.get("terminationReason") or "").strip().upper()
+    error = hook_payload.get("error")
+    tool_call = hook_payload.get("toolCall")
+    if not isinstance(tool_call, dict):
+        tool_call = {}
+    tool_name = str(tool_call.get("name") or "").strip()[:120]
+    tool_args = tool_call.get("args")
+    if tool_args is None:
+        tool_args = tool_call.get("arguments")
+    parsed_args = _parse_tool_args(tool_args)
+    latch = turn_latch or {}
+    model_name = (
+        str(hook_payload.get("modelName") or hook_payload.get("model") or "").strip()
+        or str(latch.get("model_name") or "").strip()
+    )[:64]
+    turn_delegated = bool(latch.get("turn_delegated", False))
+    turn_plan_handoff = bool(latch.get("turn_plan_handoff", False))
+    last_sub_tool = str(latch.get("last_subagent_tool") or "")[:120]
+    last_sub_task = str(latch.get("last_subagent_task") or "")[:280]
+    sub_spawn: dict[str, Any] | None = None
+
+    if event_name == "SessionStart":
+        state = "IDLE"
+        tool = "session_start"
+        task = chat_title or "Session initialized"
+    elif event_name == "PreInvocation":
+        state = "THINKING"
+        tool = (model_name or "planner")[:48]
+        task = last_user_input or chat_title or "Synthesizing response"
+    elif event_name == "PreToolUse":
+        tool = tool_name or "tool"
+        if _is_delegation_tool(tool, parsed_args):
+            state = "SUBAGENT"
+            task = _format_delegation_task(tool, parsed_args) or tool
+            is_swarm_add = (
+                tool == "swarm"
+                and str(parsed_args.get("action") or "").strip().lower() == "add"
+            )
+            if tool == "invoke_subagent" or is_swarm_add:
+                spawn_role = _clean_single_line(
+                    parsed_args.get("Role")
+                    or parsed_args.get("role")
+                    or parsed_args.get("name")
+                    or parsed_args.get("Name")
+                    or "",
+                    48,
+                )
+                spawn_type = _clean_single_line(
+                    parsed_args.get("TypeName")
+                    or parsed_args.get("typeName")
+                    or parsed_args.get("type_name")
+                    or parsed_args.get("type")
+                    or "",
+                    32,
+                )
+                spawn_model = _clean_single_line(
+                    parsed_args.get("Model") or parsed_args.get("model") or "",
+                    48,
+                )
+                spawn_count = 1
+                if is_swarm_add:
+                    raw_tasks = parsed_args.get("tasks")
+                    raw_n = parsed_args.get("n")
+                    if isinstance(raw_tasks, list) and raw_tasks:
+                        spawn_count = max(1, len(raw_tasks))
+                    elif (
+                        not isinstance(raw_n, bool)
+                        and isinstance(raw_n, (int, float))
+                        and math.isfinite(raw_n)
+                    ):
+                        spawn_count = max(1, int(raw_n))
+                sub_spawn = {
+                    "role": spawn_role,
+                    "type": spawn_type,
+                    "model": spawn_model,
+                    "tier": classify_model_tier(spawn_model) or "HELIUM",
+                    "count": min(8, spawn_count),
+                }
+        elif tool in _DELEGATION_SETUP_TOOLS and turn_delegated:
+            state = "SUBAGENT"
+            tool = last_sub_tool or tool
+            task = last_sub_task or _extract_tool_task(tool_name, parsed_args) or "Subagent active"
+        else:
+            state = "EXECUTING"
+            task = _extract_tool_task(tool, parsed_args) or tool
+    elif event_name == "Stop":
+        if error or term_reason == "ERROR":
+            state = "IDLE"
+            tool = "turn_complete"
+            task = chat_title or last_user_input or "Turn error"
+        elif turn_delegated:
+            state = "SUBAGENT"
+            tool = last_sub_tool or "invoke_subagent"
+            task = last_sub_task or "Subagent active — awaiting report"
+        elif turn_plan_handoff:
+            state = "THINKING"
+            tool = "plan_handoff"
+            task = "Handing off plan phase"
+        else:
+            state = "COMPLETE"
+            tool = "turn_complete"
+            task = chat_title or last_user_input or "Turn complete"
+    elif event_name == "PostToolUse":
+        if not error:
+            return None
+        state = "IDLE"
+        tool = (tool_name or "tool_error")[:120]
+        err_text = error if isinstance(error, str) else json.dumps(error, default=str)
+        task = _clean_single_line(err_text, 180) or "Tool error"
+    else:
+        return None
+
+    lock_limit = 120_000 if "hydrogen" in model_name.lower() else 85_000
+    safe_ctx = max(0, int(context_tokens))
+    quota_pct = round(min(100.0, (safe_ctx / lock_limit) * 100.0), 1)
+
+    out: dict[str, Any] = {
+        "state": state,
+        "tool": tool[:120],
+        "task": task[:280],
+        "tokens": max(0, int(token_delta)),
+        "quota_pct": quota_pct,
+        "conversation_id": conv_id,
+        "chat_title": (chat_title or "")[:140],
+        "is_subagent": bool(is_subagent),
+        "context_tokens": safe_ctx,
+        "hook_event": event_name,
+    }
+    if model_name:
+        out["model"] = model_name
+        out["tier"] = classify_model_tier(model_name)
+    if sub_spawn is not None:
+        out["sub_spawn"] = sub_spawn
+    clean_parent = str(parent_conversation_id or "").strip()[:120]
+    if clean_parent:
+        out["parent_conversation_id"] = clean_parent
+    return out
+
+
+def _post_event(event_payload: dict[str, Any]) -> None:
+    base_url = os.environ.get("KESTREL_HYPE_URL", DEFAULT_URL).rstrip("/")
+    url = f"{base_url}/event"
+    body = json.dumps(event_payload, separators=(",", ":")).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as resp:
+            resp.read(256)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return
+
+
+def _run_self_test() -> int:
+    required_keys = {
+        "state",
+        "tool",
+        "task",
+        "tokens",
+        "quota_pct",
+        "conversation_id",
+        "chat_title",
+        "is_subagent",
+        "context_tokens",
+        "hook_event",
+    }
+    cases = [
+        (
+            "SessionStart",
+            {"hookEventName": "SessionStart", "conversationId": "abc12345-0000", "modelName": "gemini-2.5"},
+            "IDLE",
+            {},
+        ),
+        (
+            "PreInvocation",
+            {
+                "hookEventName": "PreInvocation",
+                "conversationId": "abc12345-0000",
+                "modelName": "hydrogen-pro",
+                "lastUserInput": "<USER_REQUEST>Build live HUD</USER_REQUEST>",
+            },
+            "THINKING",
+            {},
+        ),
+        (
+            "PreToolUse",
+            {
+                "hookEventName": "PreToolUse",
+                "conversationId": "abc12345-0000",
+                "modelName": "hydrogen-pro",
+                "toolCall": {"name": "read_file", "args": {"Path": "/tmp/server.py"}},
+            },
+            "EXECUTING",
+            {"decision": "allow"},
+        ),
+        (
+            "PostToolUse_ok",
+            {"hookEventName": "PostToolUse", "conversationId": "abc12345-0000"},
+            None,
+            {},
+        ),
+        (
+            "PostToolUse_err",
+            {
+                "hookEventName": "PostToolUse",
+                "conversationId": "abc12345-0000",
+                "toolCall": {"name": "run_command"},
+                "error": "exit 1",
+            },
+            "IDLE",
+            {},
+        ),
+        (
+            "Stop_ok",
+            {
+                "hookEventName": "Stop",
+                "conversationId": "abc12345-0000",
+                "terminationReason": "COMPLETE",
+            },
+            "COMPLETE",
+            {"decision": "allow"},
+        ),
+        (
+            "Stop_err",
+            {
+                "hookEventName": "Stop",
+                "conversationId": "abc12345-0000",
+                "terminationReason": "ERROR",
+            },
+            "IDLE",
+            {"decision": "allow"},
+        ),
+    ]
+
+    for label, raw, expected_state, expected_allow in cases:
+        allow_out = _protojson_allow(str(raw.get("hookEventName") or ""))
+        assert allow_out == expected_allow, f"{label}: allow {allow_out} != {expected_allow}"
+        ev = build_event_payload(
+            raw,
+            is_subagent=False,
+            chat_title="Test Chat",
+            context_tokens=60_000,
+            token_delta=1_200,
+        )
+        if expected_state is None:
+            assert ev is None, f"{label}: expected None, got {ev}"
+            continue
+        assert ev is not None, f"{label}: expected event dict"
+        assert required_keys.issubset(set(ev.keys())), f"{label}: missing keys {required_keys - set(ev.keys())}"
+        assert set(ev.keys()).issubset(required_keys | {"model", "tier", "sub_spawn", "parent_conversation_id"}), (
+            f"{label}: unexpected keys {set(ev.keys()) - required_keys}"
+        )
+        assert ev["state"] == expected_state, f"{label}: state {ev['state']} != {expected_state}"
+        assert 0.0 <= ev["quota_pct"] <= 100.0, f"{label}: quota out of bounds"
+        if "hydrogen" in str(raw.get("modelName", "")).lower():
+            assert ev["quota_pct"] == 50.0, f"{label}: hydrogen quota {ev['quota_pct']} != 50.0"
+
+    assert _clean_single_line("<USER_REQUEST>  a\n\nb  </USER_REQUEST>", 40) == "a b"
+
+    # Tier classification across all 9 Project Kestrel contract tiers + empty fallback
+    tier_cases = (
+        ("Gemini Carbon (High)", "CARBON"),
+        ("Neon Pro", "NEON"),
+        ("Gemini Helium", "HELIUM"),
+        ("hydrogen-pro", "HYDROGEN"),
+        ("gemini-argon-preview", "ARGON"),
+        ("claude-opus-4", "CLAUDE"),
+        ("claude-sonnet-4", "CLAUDE"),
+        ("claude-haiku-4", "CLAUDE"),
+        ("gemini-2.5-flash", "FLASH"),
+        ("ollama/qwen2.5-coder:7b", "LOCAL"),
+        ("mlx-llama-3", "LOCAL"),
+        ("mystery-model-x", "OTHER"),
+        ("", ""),
+    )
+    for model_in, expected_tier in tier_cases:
+        got = classify_model_tier(model_in)
+        assert got == expected_tier, f"tier {model_in!r}: {got!r} != {expected_tier!r}"
+    assert classify_model_tier("", "HELIUM") == "HELIUM"
+
+    global RUN_DIR, HOOK_TOKENS_PATH, HOOK_TOKENS_LOCK, TITLE_CACHE_PATH
+    orig_paths = (RUN_DIR, HOOK_TOKENS_PATH, HOOK_TOKENS_LOCK, TITLE_CACHE_PATH)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_dir = pathlib.Path(td)
+            RUN_DIR = tmp_dir
+            HOOK_TOKENS_PATH = tmp_dir / "hook_tokens.json"
+            HOOK_TOKENS_LOCK = tmp_dir / "hook_tokens.lock"
+            TITLE_CACHE_PATH = tmp_dir / "title_cache.json"
+
+            mixed_tokens = {
+                f"c-{i}": {"last_tokens": i, "ts": 100 + i}
+                for i in range(MAX_TRACKED_TOKEN_CONVS + 4)
+            }
+            mixed_tokens["bad"] = {"last_tokens": "oops", "ts": None}
+            mixed_tokens["bool"] = {"last_tokens": True, "ts": 999}
+            mixed_tokens["inf"] = {"last_tokens": 1e999, "ts": "str"}
+            mixed_tokens_bytes = json.dumps(mixed_tokens).encode("utf-8")
+
+            for raw_bytes in (
+                b"{corrupt",
+                b"\xff\xfe\x00",
+                b"[1,2,3]",
+                mixed_tokens_bytes,
+            ):
+                HOOK_TOKENS_PATH.write_bytes(raw_bytes)
+                delta = _compute_token_delta("self-test-conv", 500)
+                assert delta == 500, f"corrupt tokens delta {delta} != 500"
+                healed = json.loads(HOOK_TOKENS_PATH.read_text(encoding="utf-8"))
+                assert isinstance(healed, dict), "healed hook_tokens must be dict"
+                assert len(healed) <= MAX_TRACKED_TOKEN_CONVS, "healed hook_tokens exceeded cap"
+                assert healed["self-test-conv"]["last_tokens"] == 500
+
+            mixed_titles = {
+                f"t-{i}": {"title": f"Chat {i}", "ts": 100 + i}
+                for i in range(MAX_TRACKED_TOKEN_CONVS + 4)
+            }
+            mixed_titles["bad_ts"] = {"title": "Broken", "ts": "oops"}
+            mixed_titles["bad_bool"] = {"title": "Bool", "ts": True}
+            mixed_titles["bad_inf"] = {"title": "Inf", "ts": 1e999}
+            mixed_titles_bytes = json.dumps(mixed_titles).encode("utf-8")
+
+            for raw_bytes in (
+                b"{corrupt",
+                b"\xff\xfe\x00",
+                b"[1,2,3]",
+                mixed_titles_bytes,
+            ):
+                TITLE_CACHE_PATH.write_bytes(raw_bytes)
+                title = _resolve_chat_title(
+                    "__selftest_nonexistent_conv__",
+                    "",
+                    "<USER_REQUEST>Fallback Prompt</USER_REQUEST>",
+                )
+                assert title == "Fallback Prompt", f"unexpected fallback title: {title!r}"
+                healed_t = json.loads(TITLE_CACHE_PATH.read_text(encoding="utf-8"))
+                assert isinstance(healed_t, dict), "healed title_cache must be dict"
+                assert "bad_ts" not in healed_t and "bad_bool" not in healed_t and "bad_inf" not in healed_t
+
+            # Subagent delegation turn-latch lifecycle + model persistence + sub_spawn
+            cid = "latch-test-conv"
+            HOOK_TOKENS_PATH.write_text("{}", encoding="utf-8")
+            _, latch_model = _update_turn_store(cid, 9_000, {"model_name": "Gemini Carbon (High)"})
+            assert latch_model["model_name"] == "Gemini Carbon (High)"
+            _, latch = _update_turn_store(
+                cid, 10_000,
+                {"turn_delegated": True, "last_subagent_tool": "invoke_subagent", "last_subagent_task": "[runner] Check — verify"},
+            )
+            assert latch["model_name"] == "Gemini Carbon (High)", "model_name must persist across store updates"
+            ev_inv = build_event_payload(
+                {
+                    "hookEventName": "PreToolUse",
+                    "conversationId": cid,
+                    "toolCall": {
+                        "name": "invoke_subagent",
+                        "args": {"TypeName": "runner", "Role": "Check", "Model": "helium", "Prompt": "verify"},
+                    },
+                },
+                is_subagent=False, chat_title="Latch", context_tokens=10_000, token_delta=100, turn_latch=latch,
+            )
+            assert ev_inv is not None and ev_inv["state"] == "SUBAGENT", f"invoke_subagent state: {ev_inv}"
+            assert ev_inv.get("model") == "Gemini Carbon (High)" and ev_inv.get("tier") == "CARBON"
+            assert ev_inv.get("sub_spawn") == {
+                "role": "Check", "type": "runner", "model": "helium", "tier": "HELIUM", "count": 1,
+            }, f"unexpected sub_spawn: {ev_inv.get('sub_spawn')}"
+            ev_swarm = build_event_payload(
+                {
+                    "hookEventName": "PreToolUse",
+                    "conversationId": cid,
+                    "toolCall": {
+                        "name": "swarm",
+                        "args": {"action": "add", "name": "workers", "model": "flash", "tasks": ["t1", "t2", "t3"]},
+                    },
+                },
+                is_subagent=False, chat_title="Latch", context_tokens=10_100, token_delta=100, turn_latch=latch,
+            )
+            assert ev_swarm is not None and ev_swarm.get("sub_spawn", {}).get("count") == 3
+            assert ev_swarm["sub_spawn"]["tier"] == "FLASH"
+            ev_sched = build_event_payload(
+                {
+                    "hookEventName": "PreToolUse",
+                    "conversationId": cid,
+                    "toolCall": {"name": "schedule", "args": {"Duration": 10}},
+                },
+                is_subagent=False, chat_title="Latch", context_tokens=10_200, token_delta=200, turn_latch=latch,
+            )
+            assert ev_sched is not None and ev_sched["state"] == "SUBAGENT", f"schedule in delegated turn: {ev_sched}"
+            ev_stop_sub = build_event_payload(
+                {"hookEventName": "Stop", "conversationId": cid, "terminationReason": "COMPLETE"},
+                is_subagent=False, chat_title="Latch", context_tokens=10_200, token_delta=0, turn_latch=latch,
+            )
+            assert ev_stop_sub is not None and ev_stop_sub["state"] == "SUBAGENT", f"stop in delegated turn: {ev_stop_sub}"
+
+            _, latch_reset = _update_turn_store(
+                cid, 10_500,
+                {"turn_delegated": False, "turn_plan_handoff": False, "last_subagent_tool": "", "last_subagent_task": ""},
+            )
+            ev_think = build_event_payload(
+                {"hookEventName": "PreInvocation", "conversationId": cid, "modelName": "gemini-2.5"},
+                is_subagent=False, chat_title="Latch", context_tokens=10_500, token_delta=300, turn_latch=latch_reset,
+            )
+            assert ev_think is not None and ev_think["state"] == "THINKING", f"pre-inv reset: {ev_think}"
+            ev_stop_done = build_event_payload(
+                {"hookEventName": "Stop", "conversationId": cid, "terminationReason": "COMPLETE"},
+                is_subagent=False, chat_title="Latch", context_tokens=10_800, token_delta=300, turn_latch=latch_reset,
+            )
+            assert ev_stop_done is not None and ev_stop_done["state"] == "COMPLETE", f"stop after reset: {ev_stop_done}"
+    finally:
+        RUN_DIR, HOOK_TOKENS_PATH, HOOK_TOKENS_LOCK, TITLE_CACHE_PATH = orig_paths
+
+    print(f"[hook_bridge] self-test ok ({len(cases)} cases + tiers + sub_spawn + delegation latch + corruption recovery verified)")
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--self-test":
+        return _run_self_test()
+
+    event_name = ""
+    try:
+        raw = sys.stdin.read()
+        if not raw.strip():
+            print("{}")
+            return 0
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            print("{}")
+            return 0
+
+        event_name = str(payload.get("hookEventName") or "").strip()
+        conv_id = str(payload.get("conversationId") or "").strip()
+        tp = str(payload.get("transcriptPath") or "").strip()
+        last_user_input = str(payload.get("lastUserInput") or "")
+
+        is_subagent, peek_ctx = _inspect_transcript(tp)
+        db_title, parent_id, nesting_depth = _lookup_db_meta(conv_id, tp)
+        if parent_id or nesting_depth > 0:
+            is_subagent = True
+
+        tool_call = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+        tool_name = str(tool_call.get("name") or "").strip()[:120]
+        tool_args = _parse_tool_args(
+            tool_call.get("args") if tool_call.get("args") is not None else tool_call.get("arguments")
+        )
+        incoming_model = str(payload.get("modelName") or payload.get("model") or "").strip()[:64]
+        latch_updates: dict[str, Any] | None = None
+        if event_name in ("SessionStart", "PreInvocation"):
+            latch_updates = {
+                "turn_delegated": False,
+                "turn_plan_handoff": False,
+                "last_subagent_tool": "",
+                "last_subagent_task": "",
+            }
+        elif event_name == "PreToolUse":
+            if _is_delegation_tool(tool_name, tool_args):
+                latch_updates = {
+                    "turn_delegated": True,
+                    "last_subagent_tool": tool_name,
+                    "last_subagent_task": _format_delegation_task(tool_name, tool_args) or tool_name,
+                }
+            elif tool_name in _PLAN_HANDOFF_TOOLS:
+                latch_updates = {"turn_plan_handoff": True}
+        if incoming_model:
+            if latch_updates is None:
+                latch_updates = {}
+            latch_updates["model_name"] = incoming_model
+
+        context_tokens = max(0, int(peek_ctx)) if peek_ctx is not None else 0
+        token_delta, turn_latch = _update_turn_store(
+            conv_id,
+            context_tokens if peek_ctx is not None else None,
+            latch_updates,
+        )
+        chat_title = _resolve_chat_title(conv_id, tp, last_user_input, db_title=db_title)
+
+        event_payload = build_event_payload(
+            payload,
+            is_subagent=is_subagent,
+            chat_title=chat_title,
+            context_tokens=context_tokens,
+            token_delta=token_delta,
+            parent_conversation_id=parent_id,
+            turn_latch=turn_latch,
+        )
+        if event_payload is not None:
+            _post_event(event_payload)
+    except Exception:
+        pass
+
+    print(json.dumps(_protojson_allow(event_name), separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

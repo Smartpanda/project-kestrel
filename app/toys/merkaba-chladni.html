@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="helios" data-halation="off">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Merkaba 3D Chladni Resonator · 星形八面体クラドニ共鳴器</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23050508'/%3E%3Cpolygon points='16,3 27,23 5,23' fill='none' stroke='%23f59e0b' stroke-width='1.8'/%3E%3Cpolygon points='16,29 5,9 27,9' fill='none' stroke='%23b948ff' stroke-width='1.4'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./toys.css" />
+</head>
+<body class="toy-standalone-body antialiased p-0 m-0 select-none">
+  <div class="w-full min-w-0" data-helios="helios[LB-04, GM-05, NR-03+NR-05, VC-00, HF-07]">
+    <div class="relative w-full min-w-0 border-t border-b border-[var(--card-border)]">
+      <canvas id="stage" class="w-full" style="height: 352px;"></canvas>
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 sm:gap-y-1.5 pt-1.5 pb-1 px-0.5 text-xs font-mono fui-mono">
+      <div class="flex flex-wrap items-center gap-1 sm:gap-1.5 min-w-0">
+        <button id="btn-play" type="button" aria-pressed="true" lang="ja" aria-label="Pause resonator (停止)"
+          class="fui-btn px-1.5 sm:px-2 py-0.5 sm:py-1 border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] whitespace-nowrap">
+          停止
+        </button>
+        <button id="btn-harmonic" type="button" aria-label="Cycle harmonic overtone mode"
+          class="fui-btn px-1.5 sm:px-2 py-0.5 sm:py-1 border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] whitespace-nowrap">
+          MODE: H1
+        </button>
+        <button id="btn-view" type="button" aria-label="Cycle 3D camera preset"
+          class="fui-btn px-1.5 sm:px-2 py-0.5 sm:py-1 border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] whitespace-nowrap">
+          VIEW: ISO
+        </button>
+        <button id="btn-overlay" type="button" aria-pressed="true" lang="ja" aria-label="Toggle Merkaba chord wireframe (弦線)"
+          class="fui-btn px-1.5 sm:px-2 py-0.5 sm:py-1 border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] whitespace-nowrap">
+          弦線
+        </button>
+        <button id="btn-detent" type="button" aria-pressed="true" aria-label="Toggle nodal phase detent"
+          class="fui-btn px-1.5 sm:px-2 py-0.5 sm:py-1 border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] whitespace-nowrap">
+          DETENT
+        </button>
+        <button id="btn-scatter" type="button" lang="ja" aria-label="Scatter silica grains (散乱)"
+          class="fui-btn px-1.5 sm:px-2 py-0.5 sm:py-1 border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] whitespace-nowrap">
+          散乱
+        </button>
+        <button id="btn-tone" type="button" aria-pressed="false" aria-label="Toggle harmonic reference tone"
+          class="fui-btn px-1.5 sm:px-2 py-0.5 sm:py-1 border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:border-[var(--primary)] whitespace-nowrap">
+          TONE
+        </button>
+      </div>
+
+      <label class="flex items-center gap-1.5 text-[var(--muted-foreground)] whitespace-nowrap min-w-0">
+        <span class="tracking-widest" lang="ja">駆動</span>
+        <input id="drive-slider" type="range" min="0" max="200" step="1" value="100"
+          class="fui-slider w-20 sm:w-24" aria-label="Counter-rotation drive multiplier (駆動)" />
+        <span id="drive-readout" class="tabular-nums text-[var(--foreground)] w-11 text-right">1.00×</span>
+      </label>
+    </div>
+  </div>
+
+  <script src="./merkaba-chladni.js"></script>
+</body>
+</html>

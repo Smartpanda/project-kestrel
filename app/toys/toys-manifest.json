@@ -1,0 +1,16 @@
+[
+  {
+    "id": "merkaba-chladni",
+    "slot": "01",
+    "name": "Merkaba 3D Chladni",
+    "nameJa": "星形八面体クラドニ共鳴器",
+    "href": "./",
+    "standaloneHref": "./merkaba-chladni.html",
+    "helios": "helios[LB-04, GM-05, NR-03+NR-05, VC-00, HF-07]",
+    "specs": [
+      "DUAL-TRIAD CSG",
+      "16,384 SILICA GRAINS",
+      "A2 110HZ REF"
+    ]
+  }
+]

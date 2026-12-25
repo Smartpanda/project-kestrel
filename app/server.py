@@ -1,0 +1,2322 @@
+#!/usr/bin/env python3
+"""Project Kestrel — stdlib-only HTTP + SSE telemetry & Token Lab server."""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import contextlib
+import glob
+import http.server
+import json
+import math
+import os
+import pathlib
+import queue
+import re
+import signal
+import sqlite3
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+from typing import Any
+
+_SERVER_DIR = pathlib.Path(__file__).resolve().parent
+if str(_SERVER_DIR) not in sys.path:
+    sys.path.insert(0, str(_SERVER_DIR))
+
+from token_lab_engine import MODEL_CATALOG, TokenLabEngine, classify_model  # noqa: E402
+
+VALID_STATES = frozenset({"IDLE", "THINKING", "EXECUTING", "SUBAGENT", "COMPLETE"})
+VALID_MODEL_TIERS = MODEL_CATALOG
+MAX_PUSH_BODY_BYTES = 16 * 1024 * 1024
+ALLOWED_TOY_MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+}
+PENDING_SPAWN_TTL_S = 25.0
+SUBAGENT_TTL_S = 150.0
+MAIN_ACTIVE_TTL_MS = 150_000
+MAIN_SUBAGENT_ORPHAN_TTL_MS = 45_000
+COMPLETE_HOLD_S = 10.0
+MAX_AGENT_UNITS = 12
+MAX_BODY_BYTES = 65_536
+HISTORY_LIMIT = 24
+QUEUE_MAXSIZE = 64
+HEARTBEAT_SECONDS = 15.0
+MAX_TRACKED_CHATS = 32
+MAX_CHATS_RESPONSE = 24
+DISCOVERY_LIMIT = 18
+DISCOVERY_TTL_S = 3.0
+CHATS_EMIT_INTERVAL_S = 1.0
+HEAD_READ_BYTES = 8 * 1024
+TAIL_READ_BYTES = 256 * 1024
+
+FAVICON_SVG_BYTES = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    b'<rect width="32" height="32" fill="#09090b"/>'
+    b'<rect x="1.5" y="1.5" width="29" height="29" fill="none" stroke="#f08724" stroke-width="2"/>'
+    b'<polygon points="16,6 26,16 16,26 6,16" fill="none" stroke="#f08724" stroke-width="2"/>'
+    b'<rect x="14" y="14" width="4" height="4" fill="#5ee39b"/>'
+    b"</svg>"
+)
+
+BASE_DIR = pathlib.Path(__file__).resolve().parent
+INDEX_PATH = BASE_DIR / "index.html"
+TOKEN_LAB_CSS_PATH = BASE_DIR / "token-lab-ui.css"
+TOKEN_LAB_JS_PATH = BASE_DIR / "token-lab-ui.js"
+TOYS_DIR = BASE_DIR / "toys"
+RUN_DIR = pathlib.Path(os.environ.get("KESTREL_RUN_DIR", "").strip() or (BASE_DIR / ".run")).expanduser()
+
+POSSIBLE_ROOTS = (
+    os.path.expanduser("~/.gemini/antigravity"),
+    os.path.expanduser("~/.gemini/antigravity-obsidian"),
+    os.path.expanduser("~/.gemini/antigravity-cli"),
+)
+TRANSCRIPT_GLOB = os.path.expanduser(
+    "~/.gemini/antigravity*/brain/*/.system_generated/logs/transcript.jsonl"
+)
+
+_SWARM_WORKER_TAG_RE = re.compile(
+    r"<swarm_worker>\s*[\s\S]*?</swarm_worker>", re.IGNORECASE
+)
+_FORKED_SWARM_MSG_RE = re.compile(
+    r"sender=coordinator\b[\s\S]{0,240}\b(?:task|shard|worker|assignment)\b",
+    re.IGNORECASE,
+)
+_USER_REQUEST_RE = re.compile(
+    r"<USER_REQUEST>(.*?)</USER_REQUEST>", re.IGNORECASE | re.DOTALL
+)
+_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
+
+
+def _clean_single_line(text: Any, max_len: int) -> str:
+    if not isinstance(text, str) or not text:
+        return ""
+    m = _USER_REQUEST_RE.search(text)
+    if m and m.group(1).strip():
+        text = m.group(1)
+    cleaned = _TAG_STRIP_RE.sub(" ", text)
+    cleaned = _WS_RE.sub(" ", cleaned).strip()
+    if len(cleaned) > max_len:
+        return cleaned[: max_len - 1].rstrip() + "…"
+    return cleaned
+
+
+def _tail_has_forked_swarm(tail: str) -> bool:
+    if not tail:
+        return False
+    for raw_line in tail.splitlines():
+        s = raw_line.strip()
+        if not s:
+            continue
+        try:
+            entry = json.loads(s)
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(entry, dict)
+            and entry.get("type") == "SYSTEM_MESSAGE"
+            and isinstance(entry.get("content"), str)
+        ):
+            content = entry["content"]
+            if (
+                ("<swarm_worker>" in content and _SWARM_WORKER_TAG_RE.search(content))
+                or (
+                    "[Message]" in content
+                    and "sender=coordinator" in content
+                    and _FORKED_SWARM_MSG_RE.search(content)
+                )
+            ):
+                return True
+    return False
+
+
+def _load_summary_metadata() -> tuple[dict[str, str], set[str], dict[str, str]]:
+    titles: dict[str, str] = {}
+    subagent_ids: set[str] = set()
+    parent_map: dict[str, str] = {}
+    for root in POSSIBLE_ROOTS:
+        db_path = os.path.join(root, "conversation_summaries.db")
+        if not os.path.isfile(db_path):
+            continue
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=0.5)
+            rows = conn.execute(
+                "SELECT conversation_id, title, parent_conversation_id, nesting_depth "
+                "FROM conversation_summaries"
+            ).fetchall()
+            for cid, title, parent_id, depth in rows:
+                if not isinstance(cid, str) or not cid:
+                    continue
+                if isinstance(title, str) and title.strip() and cid not in titles:
+                    cleaned = _clean_single_line(title, 140)
+                    if cleaned:
+                        titles[cid] = cleaned
+                clean_parent = parent_id.strip() if isinstance(parent_id, str) and parent_id.strip() else ""
+                if clean_parent and cid not in parent_map:
+                    parent_map[cid] = clean_parent
+                if clean_parent or (
+                    isinstance(depth, (int, float)) and depth > 0
+                ):
+                    subagent_ids.add(cid)
+        except (OSError, sqlite3.Error):
+            continue
+        finally:
+            if conn is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.close()
+    return titles, subagent_ids, parent_map
+
+
+def _inspect_local_transcript(tp_str: str) -> tuple[bool, str, int]:
+    """Return (is_subagent, first_user_snippet, latest_context_tokens)."""
+    try:
+        with open(tp_str, "rb") as fh:
+            head_text = fh.read(HEAD_READ_BYTES).decode("utf-8", errors="replace")
+            first_is_user: bool | None = None
+            first_prompt = ""
+            for raw_line in head_text.splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                entry = json.loads(line)
+                if not isinstance(entry, dict):
+                    continue
+                if first_is_user is None:
+                    first_is_user = entry.get("type") == "USER_INPUT"
+                    if not first_is_user:
+                        return True, "", 0
+                if entry.get("type") == "USER_INPUT" and not first_prompt:
+                    first_prompt = _clean_single_line(entry.get("content") or "", 64)
+                    break
+
+            if first_is_user is None:
+                return False, "", 0
+
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            offset = max(0, size - TAIL_READ_BYTES)
+            fh.seek(offset, os.SEEK_SET)
+            raw_tail = fh.read()
+
+        if offset > 0:
+            raw_tail = raw_tail.split(b"\n", 1)[1] if b"\n" in raw_tail else b""
+        tail_text = raw_tail.decode("utf-8", errors="replace")
+
+        if _tail_has_forked_swarm(tail_text):
+            return True, "", 0
+
+        latest_ctx = 0
+        for raw_line in tail_text.splitlines():
+            s = raw_line.strip()
+            if not s:
+                continue
+            try:
+                entry = json.loads(s)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            etype = entry.get("type")
+            if etype == "CHECKPOINT":
+                latest_ctx = 0
+            elif etype == "PLANNER_RESPONSE":
+                in_tok = entry.get("input_tokens") or 0
+                cache_tok = entry.get("cache_read_tokens") or 0
+                if isinstance(in_tok, (int, float)) and isinstance(cache_tok, (int, float)):
+                    total = int(in_tok) + int(cache_tok)
+                    if total > 0:
+                        latest_ctx = total
+        return False, first_prompt, max(0, latest_ctx)
+    except (OSError, json.JSONDecodeError, ValueError):
+        return False, "", 0
+
+
+def discover_local_chats(limit: int = DISCOVERY_LIMIT) -> list[dict[str, Any]]:
+    """Scan local Antigravity transcripts by mtime desc, skipping subagents."""
+    titles, subagent_ids, _ = _load_summary_metadata()
+    candidates: list[tuple[float, str, str]] = []
+    for tp_str in glob.glob(TRANSCRIPT_GLOB):
+        try:
+            mtime = os.path.getmtime(tp_str)
+            conv_id = pathlib.Path(tp_str).parents[2].name
+        except (OSError, IndexError):
+            continue
+        if not conv_id or conv_id in subagent_ids:
+            continue
+        candidates.append((mtime, conv_id, tp_str))
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    seen: set[str] = set()
+    results: list[dict[str, Any]] = []
+    for mtime, conv_id, tp_str in candidates:
+        if conv_id in seen:
+            continue
+        is_sub, first_prompt, ctx_tokens = _inspect_local_transcript(tp_str)
+        if is_sub:
+            continue
+        seen.add(conv_id)
+        title = titles.get(conv_id) or first_prompt or conv_id[:8]
+        quota_pct = round(min(100.0, (ctx_tokens / 85_000.0) * 100.0), 1)
+        results.append(
+            {
+                "id": conv_id[:120],
+                "title": title[:140],
+                "updated_ts": int(mtime * 1000),
+                "context_tokens": ctx_tokens,
+                "quota_pct": quota_pct,
+            }
+        )
+        if len(results) >= limit:
+            break
+    return results
+
+
+def _make_idle_event(
+    *,
+    seq: int,
+    conversation_id: str = "",
+    chat_title: str = "",
+    tool: str = "standby",
+    task: str = "Awaiting Antigravity telemetry",
+    quota_pct: float = 0.0,
+    context_tokens: int = 0,
+    ts: int | None = None,
+) -> dict[str, Any]:
+    return {
+        "state": "IDLE",
+        "tool": tool[:120],
+        "task": task[:280],
+        "tokens": 0,
+        "quota_pct": round(max(0.0, min(100.0, float(quota_pct))), 2),
+        "ts": int(time.time() * 1000) if ts is None else int(ts),
+        "seq": seq,
+        "conversation_id": conversation_id[:120],
+        "chat_title": chat_title[:140],
+        "context_tokens": max(0, int(context_tokens)),
+    }
+
+
+def classify_model_tier(model_str: str, default_tier: str = "CARBON") -> str:
+    """Map model string case-insensitively to the 9-tier Project Kestrel catalog."""
+    low = str(model_str or "").strip().lower()
+    if not low:
+        return default_tier if default_tier in VALID_MODEL_TIERS else "OTHER"
+    return classify_model(model_str, default=default_tier)
+
+
+def _ui_version() -> str:
+    try:
+        st = INDEX_PATH.stat()
+        return f"{st.st_mtime_ns}:{st.st_size}"
+    except OSError:
+        return ""
+
+
+class EventHub:
+    """Thread-safe telemetry state store, chat roster, and SSE fan-out hub."""
+
+    def __init__(
+        self,
+        *,
+        discover_on_init: bool = True,
+        chats_emit_interval_s: float = CHATS_EMIT_INTERVAL_S,
+        complete_hold_s: float = COMPLETE_HOLD_S,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._started_at = time.monotonic()
+        self._seq = 0
+        self._events_received = 0
+        self._last_event_wall_ms: int | None = None
+        self._last_event_mono: float | None = None
+        self._closed = False
+        self._subscribers: set[queue.Queue[tuple[str, dict[str, Any]] | None]] = set()
+        self._pin_mode = "auto"
+        self._pinned_id: str | None = None
+        self._active_id: str | None = None
+        self._chats: dict[str, dict[str, Any]] = {}
+        self._parent_subagents: dict[str, dict[str, Any]] = {}
+        self._subagents: dict[str, dict[str, Any]] = {}
+        self._pending_sub_spawns: dict[str, list[dict[str, Any]]] = {}
+        self._parent_map_cache: dict[str, str] = {}
+        self._parent_map_ts: float = 0.0
+        self._last_discovery_at = 0.0
+        self._chats_emit_interval_s = max(0.0, float(chats_emit_interval_s))
+        self._last_chats_emit_at = 0.0
+        self._chats_dirty = False
+        self._pending_chats_timer: threading.Timer | None = None
+        self._complete_hold_s = max(0.0, float(complete_hold_s))
+        self._complete_idle_timer: threading.Timer | None = None
+        self._complete_idle_gen: int = 0
+        self._current: dict[str, Any] = _make_idle_event(seq=0)
+        self._history: collections.deque[dict[str, Any]] = collections.deque(
+            [self._current], maxlen=HISTORY_LIMIT
+        )
+        if discover_on_init:
+            self.refresh_local_chats(force=True)
+
+    def _cancel_chats_timer_locked(self) -> None:
+        if self._pending_chats_timer is not None:
+            self._pending_chats_timer.cancel()
+            self._pending_chats_timer = None
+
+    def _cancel_complete_idle_timer_locked(self) -> None:
+        self._complete_idle_gen += 1
+        if self._complete_idle_timer is not None:
+            self._complete_idle_timer.cancel()
+            self._complete_idle_timer = None
+
+    def _sync_complete_idle_timer_locked(
+        self, agents_summary: dict[str, Any], *, reset: bool = False
+    ) -> None:
+        cur_state = str(self._current.get("state") or "IDLE").upper()
+        running_total = int(agents_summary.get("running_total") or 0)
+        if (
+            self._closed
+            or cur_state != "COMPLETE"
+            or running_total > 0
+            or self._complete_hold_s <= 0
+        ):
+            self._cancel_complete_idle_timer_locked()
+            return
+        if reset or self._complete_idle_timer is None:
+            self._cancel_complete_idle_timer_locked()
+            gen = self._complete_idle_gen
+            timer = threading.Timer(
+                self._complete_hold_s, self._on_complete_hold_expired, args=(gen,)
+            )
+            timer.daemon = True
+            self._complete_idle_timer = timer
+            timer.start()
+
+    def _on_complete_hold_expired(self, gen: int) -> None:
+        with self._lock:
+            if self._closed or gen != self._complete_idle_gen:
+                return
+            self._complete_idle_timer = None
+            now_s = time.monotonic()
+            now_ms = int(time.time() * 1000)
+            agents_summary = self._agents_summary_locked(now_s, now_ms)
+            if (
+                str(self._current.get("state") or "").upper() != "COMPLETE"
+                or int(agents_summary.get("running_total") or 0) != 0
+            ):
+                return
+            self._seq += 1
+            idle_ev = _make_idle_event(
+                seq=self._seq,
+                conversation_id=str(self._current.get("conversation_id") or ""),
+                chat_title=str(self._current.get("chat_title") or ""),
+                tool="standby",
+                task="Awaiting Antigravity telemetry",
+                quota_pct=float(self._current.get("quota_pct") or 0.0),
+                context_tokens=int(self._current.get("context_tokens") or 0),
+                ts=now_ms,
+            )
+            idle_ev["auto_idle"] = True
+            idle_ev["agents"] = agents_summary
+            for chat in self._chats.values():
+                if str(chat.get("state") or "").upper() == "COMPLETE":
+                    chat["state"] = "IDLE"
+                    chat["tool"] = "standby"
+                    chat["task"] = "Awaiting Antigravity telemetry"
+                    chat["history"].append(dict(idle_ev))
+            self._current = idle_ev
+            self._history.append(idle_ev)
+            self._cancel_chats_timer_locked()
+            self._chats_dirty = False
+            self._last_chats_emit_at = now_s
+            chats_payload = {
+                "pin": self._pin_obj_locked(),
+                "chats": self._chats_list_locked(),
+                "agents": agents_summary,
+            }
+            subscribers = list(self._subscribers)
+        for q in subscribers:
+            self._enqueue_latest(q, ("telemetry", idle_ev))
+            self._enqueue_latest(q, ("chats", chats_payload))
+
+    def _flush_throttled_chats(self) -> None:
+        with self._lock:
+            self._pending_chats_timer = None
+            if self._closed or not self._chats_dirty or not self._subscribers:
+                self._chats_dirty = False
+                return
+            self._chats_dirty = False
+            self._last_chats_emit_at = time.monotonic()
+            chats_payload = self._chats_sse_payload_locked()
+            self._sync_complete_idle_timer_locked(chats_payload["agents"], reset=False)
+            subscribers = list(self._subscribers)
+        for q in subscribers:
+            self._enqueue_latest(q, ("chats", chats_payload))
+
+    def _merge_discovered_locked(self, discovered: list[dict[str, Any]]) -> bool:
+        changed = False
+        for item in discovered:
+            cid = item["id"]
+            existing = self._chats.get(cid)
+            if existing is None:
+                self._chats[cid] = {
+                    "id": cid,
+                    "title": item["title"],
+                    "state": "IDLE",
+                    "tool": "standby",
+                    "task": "Ready — awaiting live hook event",
+                    "model": "",
+                    "tier": "CARBON",
+                    "updated_ts": item["updated_ts"],
+                    "context_tokens": item["context_tokens"],
+                    "quota_pct": item["quota_pct"],
+                    "events": 0,
+                    "history": collections.deque(maxlen=HISTORY_LIMIT),
+                }
+                changed = True
+            elif existing["events"] == 0:
+                if (
+                    existing["title"] != item["title"]
+                    or existing["updated_ts"] != item["updated_ts"]
+                    or existing["context_tokens"] != item["context_tokens"]
+                ):
+                    existing["title"] = item["title"]
+                    existing["updated_ts"] = max(existing["updated_ts"], item["updated_ts"])
+                    existing["context_tokens"] = item["context_tokens"]
+                    existing["quota_pct"] = item["quota_pct"]
+                    changed = True
+        if changed:
+            self._prune_chats_locked()
+        return changed
+
+    def _prune_chats_locked(self) -> None:
+        if len(self._chats) <= MAX_TRACKED_CHATS:
+            return
+        keep_ids = {cid for cid in (self._pinned_id, self._active_id) if cid}
+        ordered = sorted(
+            self._chats.values(),
+            key=lambda c: (
+                1 if c["id"] in keep_ids else 0,
+                1 if c["events"] > 0 else 0,
+                c["updated_ts"],
+            ),
+            reverse=True,
+        )
+        allowed = {c["id"] for c in ordered[:MAX_TRACKED_CHATS]}
+        for cid in list(self._chats.keys()):
+            if cid not in allowed:
+                del self._chats[cid]
+
+    def refresh_local_chats(self, force: bool = False) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if not force and (now - self._last_discovery_at) < DISCOVERY_TTL_S:
+                return
+            self._last_discovery_at = now
+        discovered = discover_local_chats(limit=DISCOVERY_LIMIT)
+        with self._lock:
+            self._merge_discovered_locked(discovered)
+
+    def _chat_summary_locked(self, chat: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": chat["id"],
+            "title": chat["title"],
+            "state": chat["state"],
+            "tool": chat["tool"],
+            "task": chat["task"],
+            "updated_ts": chat["updated_ts"],
+            "context_tokens": chat["context_tokens"],
+            "quota_pct": chat["quota_pct"],
+            "events": chat["events"],
+        }
+
+    def _chats_list_locked(self) -> list[dict[str, Any]]:
+        ordered = sorted(
+            self._chats.values(), key=lambda c: c["updated_ts"], reverse=True
+        )
+        return [self._chat_summary_locked(c) for c in ordered[:MAX_CHATS_RESPONSE]]
+
+    def _pin_obj_locked(self) -> dict[str, Any]:
+        if self._pin_mode == "pinned" and self._pinned_id:
+            active_id: str | None = self._pinned_id
+            pinned_id: str | None = self._pinned_id
+        else:
+            active_id = self._active_id
+            pinned_id = None
+        active_title = ""
+        if active_id and active_id in self._chats:
+            active_title = self._chats[active_id]["title"]
+        elif active_id:
+            active_title = active_id[:8]
+        return {
+            "mode": self._pin_mode,
+            "pinned_id": pinned_id,
+            "active_id": active_id,
+            "active_title": active_title,
+        }
+
+    def _last_event_age_locked(self) -> tuple[float | None, bool]:
+        if self._last_event_mono is None:
+            return None, False
+        age_s = round(max(0.0, time.monotonic() - self._last_event_mono), 2)
+        stalled = bool(
+            self._current["state"] in ("THINKING", "EXECUTING") and age_s >= 90.0
+        )
+        return age_s, stalled
+
+    def _prune_stale_agents_locked(
+        self, now_s: float | None = None, now_ms: int | None = None
+    ) -> bool:
+        if now_s is None:
+            now_s = time.monotonic()
+        if now_ms is None:
+            now_ms = int(time.time() * 1000)
+        changed = False
+        for pid in list(self._pending_sub_spawns.keys()):
+            kept = [
+                entry
+                for entry in self._pending_sub_spawns[pid]
+                if now_s < float(entry.get("expires_mono", 0.0))
+            ]
+            if len(kept) != len(self._pending_sub_spawns[pid]):
+                changed = True
+            if kept:
+                self._pending_sub_spawns[pid] = kept
+            else:
+                del self._pending_sub_spawns[pid]
+            pstate = self._parent_subagents.get(pid)
+            if pstate is not None:
+                pstate["pending_spawns"] = len(kept)
+
+        for sid in list(self._subagents.keys()):
+            sub = self._subagents[sid]
+            if (now_s - float(sub.get("updated_mono", 0.0))) > SUBAGENT_TTL_S:
+                pid = str(sub.get("parent_id") or "")
+                del self._subagents[sid]
+                pstate = self._parent_subagents.get(pid)
+                if pstate is not None:
+                    pstate["active_children"].discard(sid)
+                changed = True
+        return changed
+
+    def _is_main_running_locked(self, chat: dict[str, Any], now_ms: int) -> bool:
+        state = str(chat.get("state") or "")
+        if state not in ("THINKING", "EXECUTING", "SUBAGENT"):
+            return False
+        age_ms = max(0, now_ms - int(chat.get("updated_ts", 0)))
+        if age_ms > MAIN_ACTIVE_TTL_MS:
+            return False
+        if state == "SUBAGENT":
+            cid = str(chat.get("id") or "")
+            has_children = bool(self._pending_sub_spawns.get(cid)) or any(
+                s.get("parent_id") == cid for s in self._subagents.values()
+            )
+            if not has_children and age_ms > MAIN_SUBAGENT_ORPHAN_TTL_MS:
+                return False
+        return True
+
+    def _agents_summary_locked(
+        self, now_s: float | None = None, now_ms: int | None = None
+    ) -> dict[str, Any]:
+        if now_s is None:
+            now_s = time.monotonic()
+        if now_ms is None:
+            now_ms = int(time.time() * 1000)
+        self._prune_stale_agents_locked(now_s, now_ms)
+
+        pinned_target = (
+            self._pinned_id
+            if (self._pin_mode == "pinned" and self._pinned_id)
+            else self._active_id
+        )
+        tier_counts = {t: 0 for t in VALID_MODEL_TIERS}
+        sortable_units: list[tuple[tuple[bool, int, int], dict[str, Any]]] = []
+        running_mains = 0
+        pinned_subagents = 0
+
+        for cid, chat in self._chats.items():
+            if not self._is_main_running_locked(chat, now_ms):
+                continue
+            running_mains += 1
+            model = str(chat.get("model") or "")
+            raw_tier = str(chat.get("tier") or "")
+            tier = raw_tier if raw_tier in VALID_MODEL_TIERS else classify_model_tier(model, "CARBON")
+            tier_counts[tier] += 1
+            updated_ms = int(chat.get("updated_ts", now_ms))
+            is_pinned = bool(pinned_target and cid == pinned_target)
+            unit = {
+                "id": cid,
+                "kind": "MAIN",
+                "parent_id": "",
+                "tier": tier,
+                "model": model,
+                "label": str(chat.get("title") or cid[:8]),
+                "state": str(chat.get("state") or "IDLE"),
+                "tool": str(chat.get("tool") or ""),
+                "pinned": is_pinned,
+                "age_s": round(max(0.0, (now_ms - updated_ms) / 1000.0), 1),
+            }
+            sortable_units.append(((not is_pinned, 0, -updated_ms), unit))
+
+        for sub in self._subagents.values():
+            parent_id = str(sub.get("parent_id") or "")
+            model = str(sub.get("model") or "")
+            raw_tier = str(sub.get("tier") or "")
+            tier = raw_tier if raw_tier in VALID_MODEL_TIERS else classify_model_tier(model, "HELIUM")
+            tier_counts[tier] += 1
+            updated_ms = int(sub.get("updated_ms", now_ms))
+            is_pinned = bool(pinned_target and parent_id == pinned_target)
+            if is_pinned:
+                pinned_subagents += 1
+            unit = {
+                "id": str(sub["id"]),
+                "kind": "SUB",
+                "parent_id": parent_id,
+                "tier": tier,
+                "model": model,
+                "label": str(sub.get("label") or str(sub["id"])[:8]),
+                "state": str(sub.get("state") or "THINKING"),
+                "tool": str(sub.get("tool") or ""),
+                "pinned": is_pinned,
+                "age_s": round(max(0.0, (now_ms - updated_ms) / 1000.0), 1),
+            }
+            sortable_units.append(((not is_pinned, 1, -updated_ms), unit))
+
+        pending_spawns = 0
+        for pend_list in self._pending_sub_spawns.values():
+            for pend in pend_list:
+                pending_spawns += 1
+                parent_id = str(pend.get("parent_id") or "")
+                model = str(pend.get("model") or "")
+                raw_tier = str(pend.get("tier") or "")
+                tier = raw_tier if raw_tier in VALID_MODEL_TIERS else classify_model_tier(model, "HELIUM")
+                tier_counts[tier] += 1
+                updated_ms = int(pend.get("updated_ms", now_ms))
+                is_pinned = bool(pinned_target and parent_id == pinned_target)
+                if is_pinned:
+                    pinned_subagents += 1
+                unit = {
+                    "id": str(pend["id"]),
+                    "kind": "SUB",
+                    "parent_id": parent_id,
+                    "tier": tier,
+                    "model": model,
+                    "label": str(pend.get("label") or "Subagent"),
+                    "state": "THINKING",
+                    "tool": "spawning",
+                    "pinned": is_pinned,
+                    "age_s": round(max(0.0, (now_ms - updated_ms) / 1000.0), 1),
+                }
+                sortable_units.append(((not is_pinned, 1, -updated_ms), unit))
+
+        sortable_units.sort(key=lambda item: item[0])
+        running_subagents = len(self._subagents) + pending_spawns
+        return {
+            "running_total": running_mains + running_subagents,
+            "running_mains": running_mains,
+            "running_subagents": running_subagents,
+            "pinned_subagents": pinned_subagents,
+            "pending_spawns": pending_spawns,
+            "tier_counts": tier_counts,
+            "units": [item[1] for item in sortable_units[:MAX_AGENT_UNITS]],
+        }
+
+    def _chats_sse_payload_locked(self) -> dict[str, Any]:
+        return {
+            "pin": self._pin_obj_locked(),
+            "chats": self._chats_list_locked(),
+            "agents": self._agents_summary_locked(),
+        }
+
+    def _snapshot_locked(self) -> dict[str, Any]:
+        return {
+            "current": dict(self._current),
+            "history": [dict(item) for item in self._history],
+            "pin": self._pin_obj_locked(),
+            "chats": self._chats_list_locked(),
+            "agents": self._agents_summary_locked(),
+            "ui_version": _ui_version(),
+            "server_ts": int(time.time() * 1000),
+            "last_event_ts": self._last_event_wall_ms,
+        }
+
+    def get_chats_payload(self, refresh: bool = True) -> dict[str, Any]:
+        if refresh:
+            self.refresh_local_chats()
+        with self._lock:
+            agents_summary = self._agents_summary_locked()
+            self._sync_complete_idle_timer_locked(agents_summary, reset=False)
+            return {
+                "ok": True,
+                "pin": self._pin_obj_locked(),
+                "chats": self._chats_list_locked(),
+                "agents": agents_summary,
+                "server_ts": int(time.time() * 1000),
+                "last_event_ts": self._last_event_wall_ms,
+            }
+
+    def set_pin(self, payload: Any) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError("JSON body must be an object.")
+        raw_mode = payload.get("mode")
+        if not isinstance(raw_mode, str) or raw_mode.strip() not in ("auto", "pinned"):
+            raise ValueError("Field 'mode' must be 'auto' or 'pinned'.")
+        mode = raw_mode.strip()
+
+        target_id: str | None = None
+        if mode == "pinned":
+            raw_id = payload.get("conversation_id")
+            if not isinstance(raw_id, str) or not raw_id.strip():
+                raise ValueError(
+                    "Field 'conversation_id' is required when mode is 'pinned'."
+                )
+            target_id = raw_id.strip()[:120]
+
+        with self._lock:
+            if mode == "auto":
+                self._pin_mode = "auto"
+                self._pinned_id = None
+                live_chats = [c for c in self._chats.values() if c["events"] > 0]
+                if live_chats:
+                    chosen = max(live_chats, key=lambda c: c["updated_ts"])
+                    self._active_id = chosen["id"]
+                elif self._chats:
+                    chosen = max(self._chats.values(), key=lambda c: c["updated_ts"])
+                    self._active_id = chosen["id"]
+                else:
+                    chosen = None
+                    self._active_id = None
+            else:
+                self._pin_mode = "pinned"
+                self._pinned_id = target_id
+                self._active_id = target_id
+                chosen = self._chats.get(target_id) if target_id else None
+                if chosen is None and target_id:
+                    chosen = {
+                        "id": target_id,
+                        "title": target_id[:8],
+                        "state": "IDLE",
+                        "tool": "standby",
+                        "task": "Pinned — awaiting live hook event",
+                        "model": "",
+                        "tier": "CARBON",
+                        "updated_ts": int(time.time() * 1000),
+                        "context_tokens": 0,
+                        "quota_pct": 0.0,
+                        "events": 0,
+                        "history": collections.deque(maxlen=HISTORY_LIMIT),
+                    }
+                    self._chats[target_id] = chosen
+                    self._prune_chats_locked()
+
+            if chosen is not None and chosen["history"]:
+                self._history = collections.deque(
+                    (dict(item) for item in chosen["history"]), maxlen=HISTORY_LIMIT
+                )
+                self._current = dict(chosen["history"][-1])
+            elif chosen is not None:
+                idle_ev = _make_idle_event(
+                    seq=self._seq,
+                    conversation_id=chosen["id"],
+                    chat_title=chosen["title"],
+                    tool=chosen["tool"] or "standby",
+                    task=chosen["task"] or f"Linked to {chosen['title']}",
+                    quota_pct=chosen["quota_pct"],
+                    context_tokens=chosen["context_tokens"],
+                    ts=chosen["updated_ts"],
+                )
+                self._current = idle_ev
+                self._history = collections.deque([idle_ev], maxlen=HISTORY_LIMIT)
+            else:
+                idle_ev = _make_idle_event(seq=self._seq)
+                self._current = idle_ev
+                self._history = collections.deque([idle_ev], maxlen=HISTORY_LIMIT)
+
+            self._cancel_chats_timer_locked()
+            self._chats_dirty = False
+            self._last_chats_emit_at = time.monotonic()
+            snapshot = self._snapshot_locked()
+            self._sync_complete_idle_timer_locked(snapshot["agents"], reset=False)
+            chats_payload = {
+                "pin": snapshot["pin"],
+                "chats": snapshot["chats"],
+                "agents": snapshot["agents"],
+            }
+            subscribers = list(self._subscribers)
+
+        for q in subscribers:
+            self._enqueue_latest(q, ("snapshot", snapshot))
+            self._enqueue_latest(q, ("chats", chats_payload))
+
+        return {
+            "ok": True,
+            "pin": snapshot["pin"],
+            "chats": snapshot["chats"],
+            "snapshot": snapshot,
+        }
+
+    def validate_and_publish(self, payload: Any) -> tuple[dict[str, Any], int]:
+        if not isinstance(payload, dict):
+            raise ValueError("JSON body must be an object.")
+
+        raw_state = payload.get("state")
+        if not isinstance(raw_state, str) or not raw_state.strip():
+            raise ValueError("Missing required string field: 'state'.")
+        state = raw_state.strip().upper()
+        if state not in VALID_STATES:
+            allowed = ", ".join(sorted(VALID_STATES))
+            raise ValueError(f"Invalid state '{raw_state}'. Expected one of: {allowed}.")
+
+        raw_tool = payload.get("tool", "")
+        if raw_tool is None:
+            tool = ""
+        elif isinstance(raw_tool, str):
+            tool = raw_tool.strip()[:120]
+        else:
+            raise ValueError("Field 'tool' must be a string.")
+
+        raw_task = payload.get("task", "")
+        if raw_task is None:
+            task = ""
+        elif isinstance(raw_task, str):
+            task = raw_task.strip()[:280]
+        else:
+            raise ValueError("Field 'task' must be a string.")
+
+        raw_tokens = payload.get("tokens", 0)
+        if raw_tokens is None:
+            tokens = 0
+        elif isinstance(raw_tokens, bool) or not isinstance(raw_tokens, (int, float)):
+            raise ValueError("Field 'tokens' must be a non-negative number.")
+        elif not math.isfinite(raw_tokens) or raw_tokens < 0:
+            raise ValueError("Field 'tokens' must be a finite non-negative number.")
+        else:
+            tokens = int(round(raw_tokens))
+
+        has_quota = "quota_pct" in payload and payload["quota_pct"] is not None
+        parsed_quota: float | None = None
+        if has_quota:
+            raw_quota = payload["quota_pct"]
+            if isinstance(raw_quota, bool) or not isinstance(raw_quota, (int, float)):
+                raise ValueError("Field 'quota_pct' must be a number between 0 and 100.")
+            if not math.isfinite(raw_quota):
+                raise ValueError("Field 'quota_pct' must be finite.")
+            parsed_quota = round(max(0.0, min(100.0, float(raw_quota))), 2)
+
+        raw_conv_id = payload.get("conversation_id", "")
+        if raw_conv_id is None:
+            conversation_id = ""
+        elif isinstance(raw_conv_id, str):
+            conversation_id = raw_conv_id.strip()[:120]
+        else:
+            raise ValueError("Field 'conversation_id' must be a string.")
+
+        raw_chat_title = payload.get("chat_title", "")
+        if raw_chat_title is None:
+            chat_title = ""
+        elif isinstance(raw_chat_title, str):
+            chat_title = _clean_single_line(raw_chat_title, 140)
+        else:
+            raise ValueError("Field 'chat_title' must be a string.")
+
+        raw_is_subagent = payload.get("is_subagent", False)
+        if raw_is_subagent is None:
+            is_subagent = False
+        elif isinstance(raw_is_subagent, bool):
+            is_subagent = raw_is_subagent
+        else:
+            raise ValueError("Field 'is_subagent' must be a boolean.")
+
+        raw_ctx = payload.get("context_tokens", 0)
+        if raw_ctx is None:
+            context_tokens = 0
+        elif isinstance(raw_ctx, bool) or not isinstance(raw_ctx, (int, float)):
+            raise ValueError("Field 'context_tokens' must be a non-negative number.")
+        elif not math.isfinite(raw_ctx) or raw_ctx < 0:
+            raise ValueError("Field 'context_tokens' must be a finite non-negative number.")
+        else:
+            context_tokens = int(round(raw_ctx))
+
+        hook_event = str(payload.get("hook_event") or "").strip()[:48]
+        raw_parent_cid = payload.get("parent_conversation_id", "")
+        parent_cid_in = raw_parent_cid.strip()[:120] if isinstance(raw_parent_cid, str) else ""
+        raw_model = payload.get("model", "")
+        incoming_model = raw_model.strip()[:64] if isinstance(raw_model, str) else ""
+        raw_tier = payload.get("tier", "")
+        incoming_tier = raw_tier.strip().upper() if isinstance(raw_tier, str) else ""
+        if incoming_tier not in VALID_MODEL_TIERS:
+            incoming_tier = ""
+        raw_sub_spawn = payload.get("sub_spawn")
+        sub_spawn = raw_sub_spawn if isinstance(raw_sub_spawn, dict) else None
+
+        now_ms = int(time.time() * 1000)
+        now_s = time.monotonic()
+        chats_payload: dict[str, Any] | None = None
+        emit_telemetry = False
+
+        with self._lock:
+            self._seq += 1
+            self._events_received += 1
+
+            if is_subagent:
+                # Resolve parent chat without ever polluting self._chats with the subagent.
+                resolved_parent = parent_cid_in
+                if not resolved_parent and conversation_id:
+                    if (now_s - self._parent_map_ts) > 15.0:
+                        _, _, pmap = _load_summary_metadata()
+                        self._parent_map_cache = pmap
+                        self._parent_map_ts = now_s
+                    resolved_parent = self._parent_map_cache.get(conversation_id, "")
+                if not resolved_parent:
+                    recent_sub_parent = ""
+                    recent_sub_ts = -1
+                    for pid, pchat in self._chats.items():
+                        if pchat.get("state") == "SUBAGENT" and (now_ms - int(pchat.get("updated_ts", 0))) <= 120_000:
+                            uts = int(pchat.get("updated_ts", 0))
+                            if uts > recent_sub_ts:
+                                recent_sub_ts = uts
+                                recent_sub_parent = pid
+                    resolved_parent = recent_sub_parent
+
+                parent_chat = self._chats.get(resolved_parent) if resolved_parent else None
+                child_event: dict[str, Any] = {
+                    "state": state,
+                    "tool": tool,
+                    "task": task,
+                    "tokens": tokens,
+                    "quota_pct": parsed_quota if parsed_quota is not None else 0.0,
+                    "ts": now_ms,
+                    "seq": self._seq,
+                    "conversation_id": conversation_id,
+                    "chat_title": chat_title or (conversation_id[:8] if conversation_id else ""),
+                    "context_tokens": context_tokens,
+                }
+                if parent_chat is None:
+                    child_event["agents"] = self._agents_summary_locked(now_s, now_ms)
+                    return child_event, 0
+
+                pstate = self._parent_subagents.setdefault(
+                    resolved_parent,
+                    {
+                        "active_children": set(),
+                        "pending_spawns": 0,
+                        "turn_delegated": False,
+                        "last_sub_ts": 0.0,
+                        "last_sub_label": "",
+                        "tools_since_invoke": 0,
+                    },
+                )
+                if hook_event == "Stop" or (state in ("COMPLETE", "IDLE") and hook_event != "SessionStart"):
+                    if conversation_id:
+                        self._subagents.pop(conversation_id, None)
+                        pstate["active_children"].discard(conversation_id)
+                    pstate["pending_spawns"] = max(0, int(pstate["pending_spawns"]) - 1)
+                    pstate["last_sub_ts"] = now_s
+                    chats_payload = self._chats_sse_payload_locked()
+                    child_event["agents"] = chats_payload["agents"]
+                    self._cancel_chats_timer_locked()
+                    self._chats_dirty = False
+                    self._last_chats_emit_at = now_s
+                    subscribers = list(self._subscribers)
+                    for q in subscribers:
+                        self._enqueue_latest(q, ("chats", chats_payload))
+                    return child_event, 0
+
+                if state in ("THINKING", "EXECUTING", "SUBAGENT") or hook_event in (
+                    "SessionStart",
+                    "PreInvocation",
+                    "PreToolUse",
+                    "PostToolUse",
+                ):
+                    inherited_label = ""
+                    inherited_model = ""
+                    inherited_tier = ""
+                    existing_sub = self._subagents.get(conversation_id) if conversation_id else None
+                    if existing_sub is None and self._pending_sub_spawns.get(resolved_parent):
+                        pend = self._pending_sub_spawns[resolved_parent].pop(0)
+                        if not self._pending_sub_spawns[resolved_parent]:
+                            del self._pending_sub_spawns[resolved_parent]
+                        pstate["pending_spawns"] = max(0, int(pstate["pending_spawns"]) - 1)
+                        inherited_label = str(pend.get("label") or "")
+                        inherited_model = str(pend.get("model") or "")
+                        inherited_tier = str(pend.get("tier") or "")
+
+                    child_model = (
+                        incoming_model
+                        or (str(existing_sub.get("model") or "") if existing_sub else "")
+                        or inherited_model
+                    )
+                    child_tier = (
+                        incoming_tier
+                        or (classify_model_tier(child_model, "") if child_model else "")
+                        or (str(existing_sub.get("tier") or "") if existing_sub else "")
+                        or inherited_tier
+                        or "HELIUM"
+                    )
+                    child_label = (
+                        chat_title
+                        or (str(existing_sub.get("label") or "") if existing_sub else "")
+                        or inherited_label
+                        or (f"Subagent {conversation_id[:6]}" if conversation_id else "Subagent")
+                    )
+                    child_state = "EXECUTING" if state == "EXECUTING" else "THINKING"
+                    child_structural = False
+                    if conversation_id:
+                        new_sub = {
+                            "id": conversation_id,
+                            "kind": "SUB",
+                            "parent_id": resolved_parent,
+                            "tier": child_tier,
+                            "model": child_model,
+                            "label": child_label,
+                            "state": child_state,
+                            "tool": tool,
+                            "updated_ms": now_ms,
+                            "updated_mono": now_s,
+                        }
+                        if existing_sub is None or (
+                            existing_sub.get("state") != child_state
+                            or existing_sub.get("tool") != tool
+                            or existing_sub.get("label") != child_label
+                            or existing_sub.get("tier") != child_tier
+                        ):
+                            child_structural = True
+                        self._subagents[conversation_id] = new_sub
+                        pstate["active_children"].add(conversation_id)
+                    pstate["last_sub_ts"] = now_s
+                    sub_tool = tool if tool.startswith("SUB // ") else f"SUB // {tool or 'worker'}"
+                    sub_tool = sub_tool[:120]
+                    pstate["last_sub_label"] = sub_tool
+                    agents_summary = self._agents_summary_locked(now_s, now_ms)
+                    forwarded_event: dict[str, Any] = {
+                        "state": "SUBAGENT",
+                        "tool": sub_tool,
+                        "task": task or f"{child_label or 'subagent'} active",
+                        "tokens": tokens,
+                        "quota_pct": float(parent_chat.get("quota_pct", 0.0)),
+                        "ts": now_ms,
+                        "seq": self._seq,
+                        "conversation_id": resolved_parent,
+                        "chat_title": str(parent_chat.get("title") or resolved_parent[:8]),
+                        "context_tokens": int(parent_chat.get("context_tokens", 0)),
+                        "agents": agents_summary,
+                    }
+                    self._last_event_wall_ms = now_ms
+                    self._last_event_mono = now_s
+                    structural_change = child_structural or parent_chat.get("state") != "SUBAGENT"
+                    parent_chat["state"] = "SUBAGENT"
+                    parent_chat["tool"] = forwarded_event["tool"]
+                    parent_chat["task"] = forwarded_event["task"]
+                    parent_chat["updated_ts"] = now_ms
+                    parent_chat["events"] = int(parent_chat.get("events", 0)) + 1
+                    parent_chat["history"].append(forwarded_event)
+                    if self._pin_mode == "auto":
+                        emit_telemetry = True
+                        if self._active_id != resolved_parent:
+                            self._active_id = resolved_parent
+                            structural_change = True
+                        self._current = forwarded_event
+                        self._history.append(forwarded_event)
+                    elif self._pinned_id == resolved_parent:
+                        emit_telemetry = True
+                        self._current = forwarded_event
+                        self._history.append(forwarded_event)
+                    if structural_change:
+                        self._cancel_chats_timer_locked()
+                        self._chats_dirty = False
+                        self._last_chats_emit_at = now_s
+                        chats_payload = {
+                            "pin": self._pin_obj_locked(),
+                            "chats": self._chats_list_locked(),
+                            "agents": agents_summary,
+                        }
+                    self._sync_complete_idle_timer_locked(agents_summary, reset=False)
+                    subscribers = list(self._subscribers)
+                else:
+                    child_event["agents"] = self._agents_summary_locked(now_s, now_ms)
+                    self._sync_complete_idle_timer_locked(child_event["agents"], reset=False)
+                    return child_event, 0
+
+                for q in subscribers:
+                    if emit_telemetry:
+                        self._enqueue_latest(q, ("telemetry", forwarded_event))
+                    if chats_payload is not None:
+                        self._enqueue_latest(q, ("chats", chats_payload))
+                return forwarded_event, len(subscribers) if emit_telemetry else 0
+
+            existing_chat = (
+                self._chats.get(conversation_id) if conversation_id else None
+            )
+            structural_chats_change = False
+            if conversation_id:
+                pstate = self._parent_subagents.setdefault(
+                    conversation_id,
+                    {
+                        "active_children": set(),
+                        "pending_spawns": 0,
+                        "turn_delegated": False,
+                        "last_sub_ts": 0.0,
+                        "last_sub_label": "",
+                        "tools_since_invoke": 0,
+                    },
+                )
+                if hook_event in ("SessionStart", "PreInvocation"):
+                    pstate["turn_delegated"] = False
+                    pstate["tools_since_invoke"] = 0
+                if hook_event == "PreToolUse":
+                    pstate["tools_since_invoke"] = int(pstate["tools_since_invoke"]) + 1
+                is_spawn_tool = hook_event == "PreToolUse" and (
+                    sub_spawn is not None
+                    or tool in ("invoke_subagent", "run_workflow")
+                )
+                if state == "SUBAGENT" or tool == "invoke_subagent" or is_spawn_tool:
+                    pstate["turn_delegated"] = True
+                    pstate["last_sub_ts"] = now_s
+                    if is_spawn_tool:
+                        raw_count = sub_spawn.get("count", 1) if sub_spawn else 1
+                        if (
+                            not isinstance(raw_count, bool)
+                            and isinstance(raw_count, (int, float))
+                            and math.isfinite(raw_count)
+                        ):
+                            spawn_count = max(1, min(8, int(raw_count)))
+                        else:
+                            spawn_count = 1
+                        spawn_role = (
+                            str(sub_spawn.get("role") or sub_spawn.get("type") or "").strip()[:48]
+                            if sub_spawn
+                            else ""
+                        )
+                        spawn_model = (
+                            str(sub_spawn.get("model") or "").strip()[:48]
+                            if sub_spawn
+                            else ""
+                        )
+                        raw_st = (
+                            str(sub_spawn.get("tier") or "").strip().upper()
+                            if sub_spawn
+                            else ""
+                        )
+                        spawn_tier = (
+                            raw_st
+                            if raw_st in VALID_MODEL_TIERS
+                            else classify_model_tier(spawn_model, "HELIUM")
+                        )
+                        pend_list = self._pending_sub_spawns.setdefault(conversation_id, [])
+                        for i in range(spawn_count):
+                            pend_list.append(
+                                {
+                                    "id": f"pending:{conversation_id}:{self._seq}:{i}",
+                                    "parent_id": conversation_id,
+                                    "label": spawn_role or "Subagent",
+                                    "model": spawn_model,
+                                    "tier": spawn_tier,
+                                    "state": "THINKING",
+                                    "tool": "spawning",
+                                    "updated_ms": now_ms,
+                                    "expires_mono": now_s + PENDING_SPAWN_TTL_S,
+                                }
+                            )
+                        pstate["pending_spawns"] = len(pend_list)
+                        structural_chats_change = True
+                if tool in ("manage_subagents", "swarm") and "kill" in task.lower():
+                    had_subs = bool(self._pending_sub_spawns.pop(conversation_id, None))
+                    for sid in list(self._subagents.keys()):
+                        if self._subagents[sid].get("parent_id") == conversation_id:
+                            del self._subagents[sid]
+                            had_subs = True
+                    pstate["active_children"].clear()
+                    pstate["pending_spawns"] = 0
+                    pstate["turn_delegated"] = False
+                    if had_subs:
+                        structural_chats_change = True
+                if hook_event == "Stop" or state == "COMPLETE":
+                    has_live = (
+                        (len(pstate["active_children"]) > 0 or int(pstate["pending_spawns"]) > 0)
+                        and (now_s - float(pstate["last_sub_ts"])) < 90.0
+                        and int(pstate["tools_since_invoke"]) == 0
+                    )
+                    if pstate["turn_delegated"] or has_live:
+                        state = "SUBAGENT"
+                        if not tool or tool == "turn_complete":
+                            tool = str(pstate.get("last_sub_label") or "invoke_subagent")
+                        if not task or task == "Turn complete":
+                            task = "Subagent active — awaiting report"
+                    else:
+                        had_subs = bool(self._pending_sub_spawns.pop(conversation_id, None))
+                        for sid in list(self._subagents.keys()):
+                            if self._subagents[sid].get("parent_id") == conversation_id:
+                                del self._subagents[sid]
+                                had_subs = True
+                        pstate["active_children"].clear()
+                        pstate["pending_spawns"] = 0
+                        if had_subs:
+                            structural_chats_change = True
+
+            fallback_quota = (
+                float(existing_chat["quota_pct"])
+                if existing_chat is not None
+                else float(self._current.get("quota_pct", 0.0))
+            )
+            quota_pct = parsed_quota if parsed_quota is not None else fallback_quota
+            effective_title = (
+                chat_title
+                or (existing_chat["title"] if existing_chat is not None else "")
+                or (conversation_id[:8] if conversation_id else "")
+            )
+            effective_ctx = (
+                context_tokens
+                if context_tokens > 0
+                else (int(existing_chat["context_tokens"]) if existing_chat is not None else 0)
+            )
+            effective_model = incoming_model or (
+                str(existing_chat.get("model") or "") if existing_chat is not None else ""
+            )
+            if incoming_tier:
+                effective_tier = incoming_tier
+            elif incoming_model:
+                effective_tier = classify_model_tier(incoming_model, "CARBON")
+            elif existing_chat is not None and existing_chat.get("tier") in VALID_MODEL_TIERS:
+                effective_tier = str(existing_chat["tier"])
+            else:
+                effective_tier = "CARBON"
+
+            event: dict[str, Any] = {
+                "state": state,
+                "tool": tool,
+                "task": task,
+                "tokens": tokens,
+                "quota_pct": quota_pct,
+                "ts": now_ms,
+                "seq": self._seq,
+                "conversation_id": conversation_id,
+                "chat_title": effective_title,
+                "context_tokens": effective_ctx,
+            }
+
+            self._last_event_wall_ms = now_ms
+            self._last_event_mono = now_s
+
+            if conversation_id:
+                if existing_chat is None:
+                    existing_chat = {
+                        "id": conversation_id,
+                        "title": effective_title,
+                        "state": state,
+                        "tool": tool,
+                        "task": task,
+                        "model": effective_model,
+                        "tier": effective_tier,
+                        "updated_ts": now_ms,
+                        "context_tokens": effective_ctx,
+                        "quota_pct": quota_pct,
+                        "events": 1,
+                        "history": collections.deque([event], maxlen=HISTORY_LIMIT),
+                    }
+                    self._chats[conversation_id] = existing_chat
+                    self._prune_chats_locked()
+                    structural_chats_change = True
+                else:
+                    if (
+                        existing_chat["title"] != effective_title
+                        or existing_chat["state"] != state
+                        or existing_chat.get("tier") != effective_tier
+                        or existing_chat["events"] == 0
+                    ):
+                        structural_chats_change = True
+                    existing_chat["title"] = effective_title
+                    existing_chat["state"] = state
+                    existing_chat["tool"] = tool
+                    existing_chat["task"] = task
+                    existing_chat["model"] = effective_model
+                    existing_chat["tier"] = effective_tier
+                    existing_chat["updated_ts"] = now_ms
+                    existing_chat["context_tokens"] = effective_ctx
+                    existing_chat["quota_pct"] = quota_pct
+                    existing_chat["events"] += 1
+                    existing_chat["history"].append(event)
+
+            agents_summary = self._agents_summary_locked(now_s, now_ms)
+            event["agents"] = agents_summary
+
+            if self._pin_mode == "auto":
+                emit_telemetry = True
+                if conversation_id and self._active_id != conversation_id:
+                    self._active_id = conversation_id
+                    structural_chats_change = True
+                self._current = event
+                self._history.append(event)
+            else:
+                if conversation_id and conversation_id == self._pinned_id:
+                    emit_telemetry = True
+                    self._current = event
+                    self._history.append(event)
+
+            same_state_chats_update = bool(conversation_id) and not structural_chats_change
+            now_mono = time.monotonic()
+            if structural_chats_change:
+                self._cancel_chats_timer_locked()
+                self._chats_dirty = False
+                self._last_chats_emit_at = now_mono
+                chats_payload = {
+                    "pin": self._pin_obj_locked(),
+                    "chats": self._chats_list_locked(),
+                    "agents": agents_summary,
+                }
+            elif same_state_chats_update:
+                elapsed = now_mono - self._last_chats_emit_at
+                if elapsed >= self._chats_emit_interval_s:
+                    self._cancel_chats_timer_locked()
+                    self._chats_dirty = False
+                    self._last_chats_emit_at = now_mono
+                    chats_payload = {
+                        "pin": self._pin_obj_locked(),
+                        "chats": self._chats_list_locked(),
+                        "agents": agents_summary,
+                    }
+                else:
+                    self._chats_dirty = True
+                    if self._subscribers and not self._closed and self._pending_chats_timer is None:
+                        delay = max(0.01, self._chats_emit_interval_s - elapsed)
+                        timer = threading.Timer(delay, self._flush_throttled_chats)
+                        timer.daemon = True
+                        self._pending_chats_timer = timer
+                        timer.start()
+
+            self._sync_complete_idle_timer_locked(
+                agents_summary, reset=bool(emit_telemetry and state == "COMPLETE")
+            )
+            subscribers = list(self._subscribers)
+
+        for q in subscribers:
+            if emit_telemetry:
+                self._enqueue_latest(q, ("telemetry", event))
+            if chats_payload is not None:
+                self._enqueue_latest(q, ("chats", chats_payload))
+
+        return event, len(subscribers) if emit_telemetry else 0
+
+    @staticmethod
+    def _enqueue_latest(
+        q: queue.Queue[tuple[str, dict[str, Any]] | None],
+        item: tuple[str, dict[str, Any]] | None,
+    ) -> None:
+        try:
+            q.put_nowait(item)
+        except queue.Full:
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                q.put_nowait(item)
+            except queue.Full:
+                pass
+
+    def subscribe(
+        self,
+    ) -> tuple[queue.Queue[tuple[str, dict[str, Any]] | None], dict[str, Any]]:
+        q: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue(
+            maxsize=QUEUE_MAXSIZE
+        )
+        with self._lock:
+            snapshot = self._snapshot_locked()
+            if self._closed:
+                q.put_nowait(None)
+            else:
+                self._subscribers.add(q)
+        return q, snapshot
+
+    def unsubscribe(
+        self, q: queue.Queue[tuple[str, dict[str, Any]] | None]
+    ) -> None:
+        with self._lock:
+            self._subscribers.discard(q)
+
+    def health(self) -> dict[str, Any]:
+        with self._lock:
+            pin = self._pin_obj_locked()
+            age_s, stalled = self._last_event_age_locked()
+            return {
+                "ok": True,
+                "app": "project-kestrel",
+                "sse_stream": True,
+                "token_lab": True,
+                "toys": True,
+                "state": self._current["state"],
+                "seq": self._seq,
+                "clients": len(self._subscribers),
+                "events_received": self._events_received,
+                "uptime_s": round(time.monotonic() - self._started_at, 2),
+                "pin_mode": pin["mode"],
+                "pinned_id": pin["pinned_id"],
+                "active_id": pin["active_id"],
+                "tracked_chats": len(self._chats),
+                "agents": self._agents_summary_locked(),
+                "ui_version": _ui_version(),
+                "last_event_ts": self._last_event_wall_ms,
+                "last_event_age_s": age_s,
+                "stalled": stalled,
+            }
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._cancel_chats_timer_locked()
+            self._cancel_complete_idle_timer_locked()
+            self._chats_dirty = False
+            subscribers = list(self._subscribers)
+        for q in subscribers:
+            self._enqueue_latest(q, None)
+
+
+class KestrelHTTPServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        handler_cls: type[http.server.BaseHTTPRequestHandler],
+        hub: EventHub,
+        engine: TokenLabEngine | None = None,
+    ) -> None:
+        self.hub = hub
+        self.engine = engine if engine is not None else TokenLabEngine(run_dir=RUN_DIR, toys_dir=TOYS_DIR)
+        super().__init__(server_address, handler_cls)
+
+
+class TelemetryHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server: KestrelHTTPServer
+
+    def log_message(self, format: str, *args: Any) -> None:
+        # Suppress noisy per-request access logs; explicit lifecycle logs go to stderr.
+        return
+
+    def _send_cors_headers(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+    def _send_json(self, status: int, data: dict[str, Any]) -> None:
+        body = json.dumps(data, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json_body(self, max_bytes: int = MAX_BODY_BYTES) -> dict[str, Any] | None:
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            self._send_json(400, {"ok": False, "error": "Missing Content-Length header."})
+            return None
+        try:
+            length = int(raw_length)
+        except ValueError:
+            self._send_json(400, {"ok": False, "error": "Invalid Content-Length header."})
+            return None
+
+        if length <= 0:
+            self._send_json(400, {"ok": False, "error": "Empty request body."})
+            return None
+        if length > max_bytes:
+            self._send_json(
+                413,
+                {"ok": False, "error": f"Payload exceeds {max_bytes} byte limit."},
+            )
+            return None
+
+        raw_body = self.rfile.read(length)
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            self._send_json(400, {"ok": False, "error": f"Malformed JSON: {exc}"})
+            return None
+        return payload
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self._send_cors_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path in ("/", "/index.html", "/lab"):
+            self._serve_index()
+            return
+        if path == "/token-lab-ui.css":
+            self._serve_static_file(TOKEN_LAB_CSS_PATH, "text/css; charset=utf-8")
+            return
+        if path == "/token-lab-ui.js":
+            self._serve_static_file(TOKEN_LAB_JS_PATH, "application/javascript; charset=utf-8")
+            return
+        if path == "/toys" or path.startswith("/toys/"):
+            rel = "index.html" if path in ("/toys", "/toys/") else path[len("/toys/") :]
+            self._serve_toy_file(rel)
+            return
+        if path in ("/favicon.ico", "/favicon.svg"):
+            self._serve_favicon()
+            return
+        if path == "/health":
+            self._send_json(200, self.server.hub.health())
+            return
+        if path == "/chats":
+            self._send_json(200, self.server.hub.get_chats_payload(refresh=True))
+            return
+        if path == "/stream":
+            self._serve_sse()
+            return
+        if path == "/api/usage":
+            conv_id = (qs.get("conversation") or [None])[0]
+            data = self.server.engine.get_usage(conversation_id=conv_id)
+            if conv_id and not data.get("ok", True):
+                self._send_json(404, data)
+                return
+            self._send_json(200, data)
+            return
+        if path == "/api/quota":
+            snap = self.server.hub.health()
+            with self.server.hub._lock:
+                live_state = dict(self.server.hub._current)
+            live_state.setdefault("state", snap.get("state"))
+            self._send_json(200, self.server.engine.get_quota(live_state=live_state))
+            return
+        if path == "/api/toys":
+            refresh_flag = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+            self._send_json(200, self.server.engine.get_toys(refresh=refresh_flag))
+            return
+
+        self._send_json(404, {"ok": False, "error": "Not found."})
+
+    def do_POST(self) -> None:
+        path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/push":
+            required_token = os.environ.get("KESTREL_PUSH_TOKEN", "").strip()
+            if required_token:
+                auth_header = self.headers.get("Authorization", "")
+                if auth_header != f"Bearer {required_token}":
+                    self._send_json(401, {"ok": False, "error": "Unauthorized."})
+                    return
+            payload = self._read_json_body(max_bytes=MAX_PUSH_BODY_BYTES)
+            if payload is None:
+                return
+            try:
+                res = self.server.engine.ingest_push(payload)
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+            self._send_json(200, res)
+            return
+
+        if path == "/event":
+            payload = self._read_json_body()
+            if payload is None:
+                return
+            try:
+                event, clients = self.server.hub.validate_and_publish(payload)
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+            self._send_json(200, {"ok": True, "event": event, "clients": clients})
+            return
+
+        if path == "/pin":
+            payload = self._read_json_body()
+            if payload is None:
+                return
+            try:
+                res = self.server.hub.set_pin(payload)
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+            self._send_json(200, res)
+            return
+
+        self._send_json(404, {"ok": False, "error": "Not found."})
+
+    def _serve_favicon(self) -> None:
+        self.send_response(200)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+        self.send_header("Cache-Control", "public, max-age=86400")
+        self.send_header("Content-Length", str(len(FAVICON_SVG_BYTES)))
+        self.end_headers()
+        self.wfile.write(FAVICON_SVG_BYTES)
+
+    def _serve_static_file(self, file_path: pathlib.Path, content_type: str) -> None:
+        if not file_path.is_file():
+            self._send_json(404, {"ok": False, "error": "Not found."})
+            return
+        try:
+            content = file_path.read_bytes()
+        except OSError as exc:
+            self._send_json(500, {"ok": False, "error": f"Cannot read asset: {exc}"})
+            return
+        self.send_response(200)
+        self._send_cors_headers()
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def _serve_toy_file(self, raw_rel: str) -> None:
+        decoded = urllib.parse.unquote(raw_rel or "").replace("\\", "/")
+        if not decoded or decoded.startswith("/") or "\x00" in decoded:
+            self._send_json(403, {"ok": False, "error": "Forbidden path."})
+            return
+        root = TOYS_DIR.resolve()
+        candidate = (root / decoded).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            self._send_json(403, {"ok": False, "error": "Forbidden path."})
+            return
+        if candidate.is_dir():
+            candidate = (candidate / "index.html").resolve()
+        suffix = candidate.suffix.lower()
+        mime = ALLOWED_TOY_MIME.get(suffix)
+        if not mime:
+            self._send_json(403, {"ok": False, "error": "File type not permitted."})
+            return
+        if not candidate.is_file():
+            self._send_json(404, {"ok": False, "error": "Not found."})
+            return
+        self._serve_static_file(candidate, mime)
+
+    def _serve_index(self) -> None:
+        try:
+            content = INDEX_PATH.read_bytes()
+        except OSError as exc:
+            self._send_json(500, {"ok": False, "error": f"Cannot read index.html: {exc}"})
+            return
+
+        self.send_response(200)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def _serve_sse(self) -> None:
+        q, snapshot = self.server.hub.subscribe()
+        try:
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+
+            init_frame = (
+                "retry: 1500\n"
+                "event: snapshot\n"
+                f"data: {json.dumps(snapshot, separators=(',', ':'))}\n\n"
+            ).encode("utf-8")
+            self.wfile.write(init_frame)
+            self.wfile.flush()
+
+            while True:
+                try:
+                    msg = q.get(timeout=HEARTBEAT_SECONDS)
+                except queue.Empty:
+                    self.wfile.write(b": heartbeat\n\n")
+                    self.wfile.flush()
+                    continue
+
+                if msg is None:
+                    break
+
+                event_name, data = msg
+                encoded = json.dumps(data, separators=(",", ":"))
+                if event_name == "telemetry":
+                    frame = f"id: {data['seq']}\nevent: telemetry\ndata: {encoded}\n\n"
+                else:
+                    frame = f"event: {event_name}\ndata: {encoded}\n\n"
+                self.wfile.write(frame.encode("utf-8"))
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+        finally:
+            self.server.hub.unsubscribe(q)
+            self.close_connection = True
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Project Kestrel local HTTP + SSE telemetry & Token Lab server."
+    )
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("KESTREL_HYPE_HOST", "127.0.0.1"),
+        help="Bind host (default: 127.0.0.1 or $KESTREL_HYPE_HOST)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("KESTREL_HYPE_PORT", "4242")),
+        help="Bind port (default: 4242 or $KESTREL_HYPE_PORT)",
+    )
+    parser.add_argument(
+        "--token-lab-upstream",
+        default=os.environ.get("KESTREL_TOKEN_LAB_URL", ""),
+        help="Optional upstream Token Lab server URL (default: $KESTREL_TOKEN_LAB_URL)",
+    )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Run built-in telemetry, Token Lab, rubric_v2, and toy-feed self-tests.",
+    )
+    return parser.parse_args(argv)
+
+
+def _run_self_test() -> int:
+    import urllib.request
+
+    hub = EventHub(discover_on_init=False, chats_emit_interval_s=0.08)
+    init_health = hub.health()
+    assert init_health["last_event_ts"] is None, f"expected None last_event_ts, got {init_health['last_event_ts']}"
+    assert init_health["last_event_age_s"] is None, f"expected None last_event_age_s, got {init_health['last_event_age_s']}"
+    assert init_health["stalled"] is False, f"expected stalled=False, got {init_health['stalled']}"
+    server = KestrelHTTPServer(("127.0.0.1", 0), TelemetryHandler, hub)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    q = None
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/favicon.ico", timeout=2.0) as resp:
+            assert resp.status == 200, f"favicon status {resp.status} != 200"
+            ctype = resp.headers.get("Content-Type", "")
+            assert "image/svg+xml" in ctype, f"favicon content-type {ctype!r}"
+            body = resp.read()
+            assert body.startswith(b"<svg"), "favicon body missing <svg prefix"
+
+        q, _ = hub.subscribe()
+        hub.set_pin({"mode": "pinned", "conversation_id": "chat-a"})
+        while True:
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                break
+
+        _, clients = hub.validate_and_publish(
+            {
+                "state": "EXECUTING",
+                "tool": "run_command",
+                "task": "step-0",
+                "conversation_id": "chat-b",
+                "chat_title": "BG Chat",
+                "context_tokens": 5_000,
+            }
+        )
+        assert clients == 0, f"unpinned chat-b should emit 0 telemetry clients, got {clients}"
+        first_msg = q.get(timeout=0.5)
+        assert first_msg is not None and first_msg[0] == "chats", f"expected immediate chats, got {first_msg}"
+
+        for idx, (ctx, task) in enumerate(((10_000, "step-1"), (20_000, "step-2"), (35_000, "step-3"))):
+            _, c = hub.validate_and_publish(
+                {
+                    "state": "EXECUTING",
+                    "tool": "run_command",
+                    "task": task,
+                    "conversation_id": "chat-b",
+                    "chat_title": "BG Chat",
+                    "context_tokens": ctx,
+                }
+            )
+            assert c == 0, f"unpinned burst {idx} should emit 0 telemetry clients"
+
+        mid_chats = []
+        while True:
+            try:
+                item = q.get_nowait()
+            except queue.Empty:
+                break
+            if item is not None and item[0] == "chats":
+                mid_chats.append(item[1])
+        assert len(mid_chats) == 0, f"expected same-state burst to throttle immediately, got {len(mid_chats)}"
+
+        flushed = q.get(timeout=0.35)
+        assert flushed is not None and flushed[0] == "chats", f"expected trailing chats flush, got {flushed}"
+        assert flushed[1]["pin"]["pinned_id"] == "chat-a", "pin should stay on chat-a"
+        chat_b = next((c for c in flushed[1]["chats"] if c["id"] == "chat-b"), None)
+        assert chat_b is not None, "chat-b missing from flushed chats"
+        assert chat_b["context_tokens"] == 35_000, f"expected 35000 ctx, got {chat_b['context_tokens']}"
+        assert chat_b["task"] == "step-3", f"expected step-3 task, got {chat_b['task']!r}"
+
+        _, sub_clients = hub.validate_and_publish(
+            {
+                "state": "EXECUTING",
+                "tool": "read_file",
+                "task": "subtask",
+                "conversation_id": "sub-1",
+                "chat_title": "Subagent",
+                "is_subagent": True,
+                "context_tokens": 9_999,
+            }
+        )
+        assert sub_clients == 0, f"subagent should emit 0 telemetry clients, got {sub_clients}"
+        roster = hub.get_chats_payload(refresh=False)["chats"]
+        assert all(c["id"] != "sub-1" for c in roster), "subagent leaked into chats roster"
+
+        live_health = hub.health()
+        assert isinstance(live_health["last_event_ts"], int), f"expected int last_event_ts, got {live_health['last_event_ts']!r}"
+        assert isinstance(live_health["last_event_age_s"], (int, float)) and live_health["last_event_age_s"] >= 0, (
+            f"unexpected last_event_age_s: {live_health['last_event_age_s']!r}"
+        )
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/chats", timeout=2.0) as resp:
+            chats_http = json.loads(resp.read().decode("utf-8"))
+        assert isinstance(chats_http.get("server_ts"), int), f"missing int server_ts in /chats: {chats_http.get('server_ts')!r}"
+
+        # Parent-child SUBAGENT attribution & Stop coercion test
+        hub.set_pin({"mode": "auto"})
+        while True:
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                break
+        parent_ev, p_clients = hub.validate_and_publish(
+            {
+                "state": "SUBAGENT",
+                "tool": "invoke_subagent",
+                "task": "[runner] Verify",
+                "hook_event": "PreToolUse",
+                "conversation_id": "parent-1",
+                "chat_title": "Parent Chat",
+                "context_tokens": 42_000,
+                "quota_pct": 49.4,
+            }
+        )
+        assert parent_ev["state"] == "SUBAGENT" and p_clients == 1
+        child_ev, c_clients = hub.validate_and_publish(
+            {
+                "state": "EXECUTING",
+                "tool": "run_command",
+                "task": "child cmd",
+                "conversation_id": "child-1",
+                "parent_conversation_id": "parent-1",
+                "is_subagent": True,
+                "context_tokens": 7_777,
+                "tokens": 500,
+            }
+        )
+        assert c_clients == 1, f"child attributed to parent should broadcast, got {c_clients}"
+        assert child_ev["conversation_id"] == "parent-1", f"expected parent attribution, got {child_ev}"
+        assert child_ev["state"] == "SUBAGENT", f"expected SUBAGENT, got {child_ev}"
+        assert child_ev["context_tokens"] == 42_000, f"expected parent ctx 42000 preserved, got {child_ev['context_tokens']}"
+        assert child_ev["tool"].startswith("SUB // "), f"expected SUB // prefix, got {child_ev['tool']!r}"
+        roster = hub.get_chats_payload(refresh=False)["chats"]
+        assert all(c["id"] != "child-1" for c in roster), "child-1 leaked into chats roster"
+
+        _, cd_clients = hub.validate_and_publish(
+            {
+                "state": "COMPLETE",
+                "tool": "turn_complete",
+                "hook_event": "Stop",
+                "conversation_id": "child-1",
+                "parent_conversation_id": "parent-1",
+                "is_subagent": True,
+            }
+        )
+        assert cd_clients == 0, f"child COMPLETE should emit 0 broadcasts, got {cd_clients}"
+
+        coerced_stop, _ = hub.validate_and_publish(
+            {
+                "state": "COMPLETE",
+                "tool": "turn_complete",
+                "hook_event": "Stop",
+                "conversation_id": "parent-1",
+            }
+        )
+        assert coerced_stop["state"] == "SUBAGENT", f"delegated parent Stop should coerce to SUBAGENT, got {coerced_stop}"
+
+        hub.validate_and_publish(
+            {
+                "state": "THINKING",
+                "tool": "gemini",
+                "hook_event": "PreInvocation",
+                "conversation_id": "parent-1",
+            }
+        )
+        true_done, _ = hub.validate_and_publish(
+            {
+                "state": "COMPLETE",
+                "tool": "turn_complete",
+                "hook_event": "Stop",
+                "conversation_id": "parent-1",
+            }
+        )
+        assert true_done["state"] == "COMPLETE", f"expected true COMPLETE after PreInvocation, got {true_done}"
+
+        # Tier classifier + agents contract + pending->child binding + parallel + Stop decrement + kill
+        for m_in, m_exp in (
+            ("Gemini Carbon (High)", "CARBON"),
+            ("Neon", "NEON"),
+            ("Helium", "HELIUM"),
+            ("Hydrogen", "HYDROGEN"),
+            ("Argon", "ARGON"),
+            ("opus-4", "CLAUDE"),
+            ("sonnet-4", "CLAUDE"),
+            ("claude-haiku", "CLAUDE"),
+            ("Flash", "FLASH"),
+            ("ollama/qwen2.5-coder", "LOCAL"),
+            ("unknown-x", "OTHER"),
+        ):
+            assert classify_model_tier(m_in) == m_exp, f"server tier {m_in!r} != {m_exp!r}"
+        assert classify_model_tier("", "CARBON") == "CARBON"
+
+        hub.set_pin({"mode": "pinned", "conversation_id": "par-1"})
+        ev_m, _ = hub.validate_and_publish(
+            {
+                "state": "EXECUTING",
+                "tool": "read_file",
+                "task": "plan",
+                "hook_event": "PreToolUse",
+                "conversation_id": "par-1",
+                "chat_title": "Parallel Parent",
+                "model": "Gemini Carbon (High)",
+            }
+        )
+        assert ev_m["agents"]["running_mains"] >= 1 and ev_m["agents"]["tier_counts"]["CARBON"] >= 1
+        assert "agents" in hub.health() and isinstance(hub.health()["ui_version"], str)
+
+        # Clear any background active chat state before exact count checks
+        hub.validate_and_publish({"state": "COMPLETE", "tool": "turn_complete", "hook_event": "Stop", "conversation_id": "chat-b"})
+        hub.validate_and_publish(
+            {
+                "state": "SUBAGENT",
+                "tool": "invoke_subagent",
+                "task": "spawn A",
+                "hook_event": "PreToolUse",
+                "conversation_id": "par-1",
+                "sub_spawn": {"role": "Worker A", "type": "runner", "model": "helium", "tier": "HELIUM", "count": 1},
+            }
+        )
+        ev_sp2, _ = hub.validate_and_publish(
+            {
+                "state": "SUBAGENT",
+                "tool": "invoke_subagent",
+                "task": "spawn B",
+                "hook_event": "PreToolUse",
+                "conversation_id": "par-1",
+                "sub_spawn": {"role": "Worker B", "type": "runner", "model": "flash", "tier": "FLASH", "count": 1},
+            }
+        )
+        ag_pend = ev_sp2["agents"]
+        assert ag_pend["running_mains"] == 1 and ag_pend["running_subagents"] == 2 and ag_pend["running_total"] == 3, ag_pend
+        assert ag_pend["pending_spawns"] == 2, ag_pend
+
+        # Bind child A -> pending drops 2->1, total stays 3 (no double-counting!)
+        ev_a, _ = hub.validate_and_publish(
+            {
+                "state": "EXECUTING",
+                "tool": "read_file",
+                "task": "child A read",
+                "hook_event": "PreToolUse",
+                "conversation_id": "sub-a",
+                "parent_conversation_id": "par-1",
+                "is_subagent": True,
+            }
+        )
+        assert ev_a["agents"]["pending_spawns"] == 1 and ev_a["agents"]["running_subagents"] == 2 and ev_a["agents"]["running_total"] == 3
+        # Bind child B -> pending drops 1->0, total stays 3
+        ev_b, _ = hub.validate_and_publish(
+            {
+                "state": "EXECUTING",
+                "tool": "run_command",
+                "task": "child B run",
+                "hook_event": "PreToolUse",
+                "conversation_id": "sub-b",
+                "parent_conversation_id": "par-1",
+                "is_subagent": True,
+            }
+        )
+        ag_live = ev_b["agents"]
+        assert ag_live["pending_spawns"] == 0 and ag_live["running_subagents"] == 2 and ag_live["running_total"] == 3, ag_live
+        assert ag_live["pinned_subagents"] == 2
+        assert ag_live["tier_counts"]["HELIUM"] == 1 and ag_live["tier_counts"]["FLASH"] == 1, ag_live
+        assert len(ag_live["units"]) == 3 and ag_live["units"][0]["kind"] == "MAIN", ag_live["units"]
+
+        # Child A Stop -> immediate decrement 3->2, emits chats SSE
+        while True:
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                break
+        stop_a, _ = hub.validate_and_publish(
+            {
+                "state": "COMPLETE",
+                "tool": "turn_complete",
+                "hook_event": "Stop",
+                "conversation_id": "sub-a",
+                "parent_conversation_id": "par-1",
+                "is_subagent": True,
+            }
+        )
+        assert stop_a["agents"]["running_total"] == 2 and stop_a["agents"]["running_subagents"] == 1
+        chats_after_a = q.get(timeout=0.3)
+        assert chats_after_a is not None and chats_after_a[0] == "chats"
+        assert chats_after_a[1]["agents"]["running_total"] == 2
+
+        # Child B Stop -> 2->1
+        stop_b, _ = hub.validate_and_publish(
+            {
+                "state": "COMPLETE",
+                "tool": "turn_complete",
+                "hook_event": "Stop",
+                "conversation_id": "sub-b",
+                "parent_conversation_id": "par-1",
+                "is_subagent": True,
+            }
+        )
+        assert stop_b["agents"]["running_total"] == 1 and stop_b["agents"]["running_subagents"] == 0
+
+        # manage_subagents kill cleanup
+        hub.validate_and_publish(
+            {
+                "state": "SUBAGENT",
+                "tool": "invoke_subagent",
+                "task": "spawn C",
+                "hook_event": "PreToolUse",
+                "conversation_id": "par-1",
+                "sub_spawn": {"role": "Worker C", "model": "neon", "count": 2},
+            }
+        )
+        assert hub.health()["agents"]["pending_spawns"] == 2
+        ev_kill, _ = hub.validate_and_publish(
+            {
+                "state": "EXECUTING",
+                "tool": "manage_subagents",
+                "task": "kill all workers",
+                "hook_event": "PreToolUse",
+                "conversation_id": "par-1",
+            }
+        )
+        assert ev_kill["agents"]["pending_spawns"] == 0 and ev_kill["agents"]["running_subagents"] == 0
+
+        # Contract presence across /health, /chats, snapshot, pin
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2.0) as resp:
+            h_http = json.loads(resp.read().decode("utf-8"))
+        assert "agents" in h_http and "ui_version" in h_http
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/chats", timeout=2.0) as resp:
+            c_http = json.loads(resp.read().decode("utf-8"))
+        assert "agents" in c_http
+        _, snap = hub.subscribe()
+        assert "agents" in snap and "ui_version" in snap
+        pin_res = hub.set_pin({"mode": "auto"})
+        assert "agents" in pin_res["snapshot"] and "ui_version" in pin_res["snapshot"]
+
+        # COMPLETE -> IDLE auto-hold timer & cancellation
+        hub2 = EventHub(
+            discover_on_init=False, complete_hold_s=0.06, chats_emit_interval_s=0.0
+        )
+        q2 = None
+        try:
+            q2, _ = hub2.subscribe()
+            hub2.validate_and_publish(
+                {
+                    "state": "EXECUTING",
+                    "tool": "run_command",
+                    "task": "build",
+                    "conversation_id": "hold-1",
+                }
+            )
+            hub2.validate_and_publish(
+                {
+                    "state": "COMPLETE",
+                    "tool": "turn_complete",
+                    "task": "done",
+                    "conversation_id": "hold-1",
+                }
+            )
+            while True:
+                try:
+                    q2.get_nowait()
+                except queue.Empty:
+                    break
+            auto_idle_ev = None
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline:
+                rem = max(0.01, deadline - time.monotonic())
+                item = q2.get(timeout=rem)
+                if item and item[0] == "telemetry" and item[1].get("state") == "IDLE":
+                    auto_idle_ev = item[1]
+                    break
+            assert auto_idle_ev is not None and auto_idle_ev.get("auto_idle") is True
+            _, snap2 = hub2.subscribe()
+            assert snap2["current"]["state"] == "IDLE"
+            chats2 = {c["id"]: c for c in snap2["chats"]}
+            assert chats2["hold-1"]["state"] == "IDLE"
+
+            # Cancel hold when new active work arrives
+            hub2.validate_and_publish(
+                {
+                    "state": "COMPLETE",
+                    "tool": "turn_complete",
+                    "task": "done 2",
+                    "conversation_id": "hold-1",
+                }
+            )
+            hub2.validate_and_publish(
+                {
+                    "state": "THINKING",
+                    "tool": "plan",
+                    "task": "next",
+                    "conversation_id": "hold-1",
+                }
+            )
+            saw_thinking = False
+            while True:
+                try:
+                    item = q2.get_nowait()
+                    if item and item[0] == "telemetry" and item[1].get("state") == "THINKING":
+                        saw_thinking = True
+                except queue.Empty:
+                    break
+            assert saw_thinking
+            try:
+                unexpected = q2.get(timeout=0.12)
+            except queue.Empty:
+                unexpected = None
+            assert unexpected is None, f"Unexpected event after cancelled hold: {unexpected}"
+            assert hub2.health()["state"] == "THINKING"
+        finally:
+            if q2 is not None:
+                hub2.unsubscribe(q2)
+            hub2.close()
+
+        # Token Lab engine self-test (isolated tempdir, zero network, zero port 4242)
+        with tempfile.TemporaryDirectory() as tl_td:
+            tl_root = pathlib.Path(tl_td)
+            conv_log = tl_root / "brain" / "conv-test-1" / ".system_generated" / "logs" / "transcript.jsonl"
+            conv_log.parent.mkdir(parents=True, exist_ok=True)
+            conv_log.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>Check glide path</USER_REQUEST>", "created_at": "2026-12-25T01:00:00Z"}),
+                        json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "model": "gemini-4-carbon-high", "input_tokens": 12000, "output_tokens": 450, "cache_read_tokens": 10000, "created_at": "2026-12-25T01:00:05Z"}),
+                        json.dumps({"step_index": 2, "type": "PLANNER_RESPONSE", "source": "MODEL", "model": "claude-sonnet-4", "input_tokens": 2500, "output_tokens": 300, "cache_read_tokens": 90000, "created_at": "2026-12-25T01:00:10Z"}),
+                        "{malformed-line",
+                    ]
+                ) + "\n",
+                encoding="utf-8",
+            )
+            tl_engine = TokenLabEngine(
+                gemini_dir=tl_root,
+                run_dir=tl_root / "run",
+                toys_dir=TOYS_DIR,
+                toy_feed_urls=("http://127.0.0.1:9/unreachable-manifest.json",),
+                host_name="selftest-node",
+            )
+            tl_usage = tl_engine.get_usage()
+            assert tl_usage["total_conversations"] == 1
+            assert tl_usage["total_calls"] == 2
+            assert tl_usage["model_catalog"] == list(MODEL_CATALOG)
+            assert tl_usage["rubric_v2"]["version"] == "2.0"
+            assert tl_usage["rubric_v2"]["lock_breaches_total"] >= 1
+            tl_detail = tl_engine.get_usage("conv-test-1")
+            assert tl_detail["ok"] is True and len(tl_detail["conversation"]["calls"]) == 2
+            assert tl_engine.get_usage("missing-id")["ok"] is False
+            push_res = tl_engine.ingest_push(
+                {
+                    "machine_name": "remote-test",
+                    "timestamp": "2026-12-25T01:01:00Z",
+                    "usage": {"total_conversations": 1, "total_calls": 1, "total_tokens": 5000, "conversations": [{"id": "remote-1", "title": "Remote Run", "model": "qwen2.5-coder:7b", "call_count": 1, "total_tokens": 5000, "peak_context": 5000, "last_context": 5000, "updated_at": "2026-12-25T01:01:00Z", "spark": [5000]}]},
+                    "quota": {},
+                    "context_health": {},
+                    "orchestrator_efficiency": {},
+                }
+            )
+            assert push_res == {"status": "ok", "machine_name": "remote-test"}
+            tl_merged = tl_engine.get_usage()
+            assert tl_merged["total_conversations"] == 2
+            assert tl_merged["family_totals"]["LOCAL"] == 5000
+            tl_quota = tl_engine.get_quota()
+            assert tl_quota["ok"] is True and tl_quota["pools"]
+            tl_toys = tl_engine.get_toys(refresh=True)
+            assert tl_toys["ok"] is True and tl_toys["source"] == "local_fallback"
+            assert any(t["id"] == "merkaba-chladni" for t in tl_toys["toys"])
+
+            # Verify HTTP /api/*, /health metadata, and /toys traversal defense on ephemeral server
+            server.engine = tl_engine
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2.0) as resp:
+                h_json = json.loads(resp.read().decode("utf-8"))
+                assert h_json["app"] == "project-kestrel" and h_json["token_lab"] is True and h_json["toys"] is True
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/usage", timeout=2.0) as resp:
+                u_json = json.loads(resp.read().decode("utf-8"))
+                assert u_json["total_conversations"] == 2
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/toys/../server.py", timeout=2.0)
+                raise AssertionError("expected 403/404 for toy path traversal")
+            except urllib.error.HTTPError as exc:
+                assert exc.code in (403, 404), f"unexpected traversal code {exc.code}"
+
+        print("[server] self-test ok (favicon, throttled chats, agents contract, subagent lifecycle, freshness, complete hold, token_lab, toys)")
+        return 0
+    finally:
+        if q is not None:
+            hub.unsubscribe(q)
+        hub.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=1.0)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    if args.self_test:
+        return _run_self_test()
+    hub = EventHub()
+    engine = TokenLabEngine(
+        run_dir=RUN_DIR,
+        toys_dir=TOYS_DIR,
+        upstream_url=args.token_lab_upstream or None,
+    )
+    server = KestrelHTTPServer((args.host, args.port), TelemetryHandler, hub, engine=engine)
+    shutdown_started = threading.Event()
+
+    def request_shutdown(signum: int, _frame: Any) -> None:
+        if shutdown_started.is_set():
+            return
+        shutdown_started.set()
+        hub.close()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGINT, request_shutdown)
+    signal.signal(signal.SIGTERM, request_shutdown)
+
+    url = f"http://{args.host}:{args.port}"
+    print(
+        f"[project-kestrel] listening on {url} (SSE: /stream, POST: /event, /pin, /api/push, GET: /chats, /health, /api/usage, /api/quota, /api/toys)",
+        flush=True,
+    )
+
+    try:
+        server.serve_forever(poll_interval=0.25)
+    except KeyboardInterrupt:
+        hub.close()
+    finally:
+        hub.close()
+        server.server_close()
+        print("[project-kestrel] server stopped cleanly", flush=True)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
