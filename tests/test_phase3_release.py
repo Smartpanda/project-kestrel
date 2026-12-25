@@ -18,6 +18,7 @@ BINARY_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".icns", ".pdf"
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 FORBIDDEN_PNG_CHUNKS = {b"tEXt", b"iTXt", b"zTXt", b"eXIf"}
 REQUIRED_PNGS = (
+    "docs/assets/standard-workflow.png",
     "docs/assets/hud-telemetry.png",
     "docs/assets/token-lab-helios.png",
     "docs/assets/token-lab-matrix.png",

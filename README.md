@@ -10,6 +10,11 @@ Most multi-turn agent waste is structural: unguarded conversations accumulate to
 
 ## Interface Previews
 
+| Standard Side-by-Side Workflow (Active Coding Agent + Live `Project Kestrel` Cockpit) |
+| :---: |
+| ![Project Kestrel Standard Side-by-Side Workflow](docs/assets/standard-workflow.png) |
+| Standard operator layout: active coding session hitting the `67k` Flight Approach Gate (`SPRINT_FINISH` vs. `COMPILE_AND_DELEGATE`) alongside `Project Kestrel` tracking live `67.2K / 85K` context envelope, `CONSERVE` glide-path headroom, and real-time flight telemetry. |
+
 | Live Telemetry HUD (`/` — `HELIOS`) | Helios Token Lab (`[02 // TOKEN LAB]`) |
 | :---: | :---: |
 | ![Project Kestrel Live Telemetry HUD](docs/assets/hud-telemetry.png) | ![Project Kestrel Helios Token Lab](docs/assets/token-lab-helios.png) |
