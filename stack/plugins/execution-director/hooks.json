@@ -1,0 +1,50 @@
+{
+  "expertise-circuit-breaker": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "/opt/homebrew/bin/python3 __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "/opt/homebrew/bin/python3 __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file|read_file|invoke_subagent|enter_plan_mode|exit_plan_mode",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/python3 __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file|read_file|invoke_subagent|enter_plan_mode|exit_plan_mode",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/python3 __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "/opt/homebrew/bin/python3 __HOME__/.gemini/config/plugins/execution-director/hooks/expertise_circuit_breaker.py",
+        "timeout": 5
+      }
+    ]
+  }
+}

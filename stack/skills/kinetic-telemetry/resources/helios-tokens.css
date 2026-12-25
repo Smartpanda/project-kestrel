@@ -1,0 +1,129 @@
+/* Example Web Helios — Unified FUI Token Kernel (Example Web x Evangelion UI x Hype)
+ * Zero runtime dependencies · TBI-safe (halation off at rest) · 0px sharp geometry
+ */
+
+:root,
+[data-theme="helios"] {
+  /* Ground & Surface Ladder */
+  --hl-void: #050508;
+  --hl-panel: #0b0c12;
+  --hl-panel-alt: #12141f;
+  --hl-cell: #181b2a;
+
+  /* Ink Ladder */
+  --hl-text-main: #f4f5f8;
+  --hl-text-mid: #9ca3b8;
+  --hl-text-dim: #5c637a;
+
+  /* Hairlines */
+  --hl-line-soft: rgba(245, 158, 11, 0.22);
+  --hl-line-strong: rgba(245, 158, 11, 0.48);
+  --hl-line-quiet: rgba(255, 255, 255, 0.10);
+
+  /* Brand & Live-Trace Accents (use strictly on active telemetry) */
+  --hl-solar: #f59e0b;
+  --hl-solar-hi: #fbbf24;
+  --hl-uv: #b948ff;
+  --hl-hype-vermilion: #ff3300;
+  --hl-hype-cyan: #00b4cc;
+  --hl-hype-gold: #ffcc00;
+  --hl-mint: #5ee39b;
+
+  /* Geometry & Motion */
+  --hl-radius: 0px;
+  --hl-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --hl-dur-fast: 120ms;
+  --hl-dur-mid: 180ms;
+
+  /* Typography */
+  --hl-font-display: "Barlow Condensed", "DIN Condensed", "Arial Narrow", system-ui, sans-serif;
+  --hl-font-mono: "Share Tech Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --hl-font-kanji: "Shippori Mincho B1", "Hiragino Mincho ProN", serif;
+}
+
+/* Tabular fixed-width numeric readout */
+.hl-num {
+  font-family: var(--hl-font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1, "zero" 1;
+  letter-spacing: 0.04em;
+  color: var(--hl-text-main);
+}
+
+/* Sharp FUI panel frame with optional corner registration ticks */
+.hl-frame {
+  position: relative;
+  background: var(--hl-panel);
+  border: 1px solid var(--hl-line-soft);
+  border-radius: var(--hl-radius);
+  color: var(--hl-text-main);
+  transition: border-color var(--hl-dur-fast) var(--hl-ease);
+}
+
+.hl-frame:hover,
+.hl-frame:focus-within {
+  border-color: var(--hl-line-strong);
+}
+
+.hl-frame::before,
+.hl-frame::after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  pointer-events: none;
+  border-color: var(--hl-solar);
+  border-style: solid;
+}
+
+.hl-frame::before {
+  top: -1px;
+  left: -1px;
+  border-width: 1px 0 0 1px;
+}
+
+.hl-frame::after {
+  right: -1px;
+  bottom: -1px;
+  border-width: 0 1px 1px 0;
+}
+
+/* -45deg Evangelion hazard band (alerts, locks, active shutters only) */
+.hl-hazard {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--hl-solar) 0px,
+    var(--hl-solar) 6px,
+    var(--hl-void) 6px,
+    var(--hl-void) 12px
+  );
+}
+
+.hl-hazard--alert {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--hl-hype-vermilion) 0px,
+    var(--hl-hype-vermilion) 6px,
+    var(--hl-void) 6px,
+    var(--hl-void) 12px
+  );
+}
+
+/* TBI-safe rest guard: zero halation unless explicitly opted in */
+[data-halation="off"] .hl-glow,
+[data-theme="helios"]:not([data-halation="on"]) .hl-glow {
+  text-shadow: none;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="helios"],
+  [data-theme="helios"] *,
+  [data-theme="helios"] *::before,
+  [data-theme="helios"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "execution-director",
+  "displayName": "Execution Director & Context Steward",
+  "version": "4.0.0",
+  "description": "Adaptive 3-tier command orchestrator (Gemini Carbon (High) -> up to 3 Gemini Neon (High) leads -> Gemini Helium (High) leaf workers), Depth-2 ceiling enforcement, declarative Skill Order loader, atomic <=12-call task-runner, v2 + 3-tier Flight Scoreboard telemetry (65k/85k Carbon, 75k/110k subagent cap), and Expertise Circuit Breaker.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Orchestrate a multi-domain build using Carbon -> <=3 Neon leads -> Helium leaf workers within the Depth-2 ceiling",
+    "Benchmark and verify this module in an isolated Helium task-runner subagent (<=12 calls, <65k target)",
+    "Audit v2 + 3-tier Flight Scoreboard telemetry, shard exemptions, and Depth-2 integrity compliance"
+  ]
+}

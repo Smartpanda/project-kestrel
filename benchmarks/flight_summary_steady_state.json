@@ -1,0 +1,111 @@
+{
+  "workstation-linux": {
+    "calls_gt_120k_pct": 5.0,
+    "cohort_split": {
+      "basis": "ledger_first_ts_plus_24h_window",
+      "cohorts": {
+        "post_hook_steady_state": {
+          "calls_gt_120k_pct": 5.0,
+          "mean_score": 95.2,
+          "median_t_task": 65850,
+          "s_1_pct": 81.0,
+          "sessions": 1232
+        },
+        "pre_hook_vanilla": {
+          "calls_gt_120k_pct": null,
+          "mean_score": null,
+          "median_t_task": 0,
+          "s_1_pct": null,
+          "sessions": 0
+        },
+        "transition": {
+          "calls_gt_120k_pct": null,
+          "mean_score": null,
+          "median_t_task": 0,
+          "s_1_pct": null,
+          "sessions": 0
+        }
+      },
+      "ledger_first_ts": "2026-10-16T20:29:16Z"
+    },
+    "days": 14,
+    "generated_at": "2026-12-25T05:28:20Z",
+    "grade": "A",
+    "host": "workstation-linux",
+    "ledger_health": {
+      "active_path": "~/.gemini/config/plugins/execution-director/data/context_calibration_ledger.jsonl",
+      "corrupt_json_lines": 0,
+      "invalid_record_lines": 0,
+      "orphan_tmp_files": [],
+      "read_errors": 0,
+      "records_total": 4720,
+      "shard_months": [
+        "2026-10",
+        "2026-11"
+      ]
+    },
+    "median_t_task": 65850,
+    "s_1_pct": 81.0,
+    "score": 95.2,
+    "total_flights": 1232,
+    "v2_flag_counts": {
+      "SALAMI_SLICE": 5,
+      "SHUTTLE_TAX": 0,
+      "STARVATION_LOOP": 53,
+      "THRUST_HOARDING": 0
+    }
+  },
+  "laptop-macos-m5": {
+    "calls_gt_120k_pct": 12.4,
+    "cohort_split": {
+      "basis": "ledger_first_ts_plus_24h_window",
+      "cohorts": {
+        "post_hook_steady_state": {
+          "calls_gt_120k_pct": 0.9,
+          "mean_score": 95.4,
+          "median_t_task": 59196,
+          "s_1_pct": 80.8,
+          "sessions": 130
+        },
+        "pre_hook_vanilla": {
+          "calls_gt_120k_pct": 66.2,
+          "mean_score": 42.0,
+          "median_t_task": 2665982,
+          "s_1_pct": 0.0,
+          "sessions": 2
+        },
+        "transition": {
+          "calls_gt_120k_pct": 12.5,
+          "mean_score": 91.1,
+          "median_t_task": 48339,
+          "s_1_pct": 63.3,
+          "sessions": 49
+        }
+      },
+      "ledger_first_ts": "2026-12-22T21:21:20Z"
+    },
+    "days": 14,
+    "generated_at": "2026-12-25T05:09:22Z",
+    "grade": "A",
+    "host": "laptop-macos-m5",
+    "ledger_health": {
+      "active_path": "~/.gemini/config/plugins/execution-director/data/context_calibration_ledger.jsonl",
+      "corrupt_json_lines": 0,
+      "invalid_record_lines": 0,
+      "orphan_tmp_files": [],
+      "read_errors": 0,
+      "records_total": 184,
+      "shard_months": []
+    },
+    "median_t_task": 57651,
+    "s_1_pct": 75.1,
+    "score": 93.6,
+    "total_flights": 181,
+    "v2_flag_counts": {
+      "SALAMI_SLICE": 2,
+      "SHUTTLE_TAX": 0,
+      "STARVATION_LOOP": 15,
+      "THRUST_HOARDING": 0
+    }
+  }
+}

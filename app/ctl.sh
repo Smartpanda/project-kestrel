@@ -666,7 +666,7 @@ hooks_armed = False
 try:
     with open(hooks_json_path, "r", encoding="utf-8") as fh:
         hdata = json.load(fh)
-    hooks_armed = isinstance(hdata, dict) and "kestrel-hype-telemetry" in hdata
+    hooks_armed = isinstance(hdata, dict) and "project-kestrel-telemetry" in hdata
 except Exception:
     hooks_armed = False
 
@@ -862,8 +862,8 @@ path = sys.argv[1]
 try:
     with open(path, "r", encoding="utf-8") as fh:
         data = json.load(fh)
-    if not isinstance(data, dict) or "kestrel-hype-telemetry" not in data:
-        print(f"[ctl.sh] hooks.json missing 'kestrel-hype-telemetry' key: {path}", file=sys.stderr)
+    if not isinstance(data, dict) or "project-kestrel-telemetry" not in data:
+        print(f"[ctl.sh] hooks.json missing 'project-kestrel-telemetry' key: {path}", file=sys.stderr)
         sys.exit(1)
 except Exception as exc:
     print(f"[ctl.sh] invalid hooks.json ({path}): {exc}", file=sys.stderr)

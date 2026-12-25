@@ -1,0 +1,224 @@
+{
+  "days": 7,
+  "grade": "B",
+  "score": 80,
+  "total_sessions": 831,
+  "total_calls": 10543,
+  "total_tokens": 683253313,
+  "total_tokens_fmt": "683.3M",
+  "lean_calls": 7805,
+  "lean_pct": 74.0,
+  "bloat_calls": 634,
+  "bloat_pct": 6.0,
+  "tokens_wasted_over_80k": 320805845,
+  "tokens_wasted_over_80k_fmt": "320.8M",
+  "tokens_wasted_over_120k": 114407470,
+  "tokens_wasted_over_120k_fmt": "114.4M",
+  "compactions": 60,
+  "high_cost_models_bloated": 142,
+  "buckets": {
+    "under_40k": 3448,
+    "40k_to_80k": 4357,
+    "80k_to_120k": 2104,
+    "over_120k": 634
+  },
+  "top_bloated": [
+    {
+      "id": "session-001",
+      "title": "game-mod-conversion-p1",
+      "mtime": 1795742562.279179,
+      "calls": 330,
+      "peak_ctx": 489464,
+      "avg_ctx": 190880,
+      "final_ctx": 147230,
+      "total_tokens": 63606854,
+      "tokens_over_80k": 60378576,
+      "tokens_over_120k": 55097385,
+      "compactions": 18,
+      "health": "BLOATED",
+      "models": [
+        "gemini-pro-orchestrator-neon",
+        "gemini-flash-worker-agy",
+        "gemini-pro-orchestrator"
+      ]
+    },
+    {
+      "id": "session-002",
+      "title": "web-accessibility-plan",
+      "mtime": 1795747021.5465631,
+      "calls": 97,
+      "peak_ctx": 205821,
+      "avg_ctx": 102261,
+      "final_ctx": 188649,
+      "total_tokens": 10083833,
+      "tokens_over_80k": 7828543,
+      "tokens_over_120k": 4953993,
+      "compactions": 1,
+      "health": "BLOATED",
+      "models": [
+        "gemini-flash-worker-agy",
+        "gemini-pro-orchestrator"
+      ]
+    },
+    {
+      "id": "session-003",
+      "title": "game-mod-conversion-p2",
+      "mtime": 1795748619.2676623,
+      "calls": 55,
+      "peak_ctx": 196351,
+      "avg_ctx": 111874,
+      "final_ctx": 196351,
+      "total_tokens": 6284305,
+      "tokens_over_80k": 5191341,
+      "tokens_over_120k": 4213598,
+      "compactions": 0,
+      "health": "BLOATED",
+      "models": [
+        "gemini-flash-worker-agy",
+        "gemini-pro-orchestrator"
+      ]
+    },
+    {
+      "id": "session-004",
+      "title": "web-app-bug-report",
+      "mtime": 1795848330.7849681,
+      "calls": 62,
+      "peak_ctx": 195557,
+      "avg_ctx": 129122,
+      "final_ctx": 174961,
+      "total_tokens": 8079083,
+      "tokens_over_80k": 7687620,
+      "tokens_over_120k": 6217140,
+      "compactions": 0,
+      "health": "BLOATED",
+      "models": [
+        "gemini-4-neon",
+        "gemini-4-hydrogen"
+      ]
+    },
+    {
+      "id": "session-005",
+      "title": "webrtc-client-debug",
+      "mtime": 1795736803.9703403,
+      "calls": 86,
+      "peak_ctx": 192975,
+      "avg_ctx": 97951,
+      "final_ctx": 81915,
+      "total_tokens": 8561323,
+      "tokens_over_80k": 6162321,
+      "tokens_over_120k": 5258852,
+      "compactions": 5,
+      "health": "BLOATED",
+      "models": [
+        "gemini-flash-worker-agy",
+        "gemini-pro-orchestrator"
+      ]
+    },
+    {
+      "id": "session-006",
+      "title": "short-worker-session-01",
+      "mtime": 1795586003.3762667,
+      "calls": 9,
+      "peak_ctx": 185799,
+      "avg_ctx": 104028,
+      "final_ctx": 185799,
+      "total_tokens": 1051374,
+      "tokens_over_80k": 739315,
+      "tokens_over_120k": 739315,
+      "compactions": 0,
+      "health": "BLOATED",
+      "models": [
+        "gemini-flash-worker-agy"
+      ]
+    },
+    {
+      "id": "session-007",
+      "title": "short-worker-session-02",
+      "mtime": 1795747272.0202055,
+      "calls": 11,
+      "peak_ctx": 180296,
+      "avg_ctx": 87752,
+      "final_ctx": 180296,
+      "total_tokens": 1050354,
+      "tokens_over_80k": 749041,
+      "tokens_over_120k": 539253,
+      "compactions": 0,
+      "health": "BLOATED",
+      "models": [
+        "gemini-flash-worker-agy"
+      ]
+    },
+    {
+      "id": "session-008",
+      "title": "calendar-sync-feature",
+      "mtime": 1795858404.125128,
+      "calls": 106,
+      "peak_ctx": 174259,
+      "avg_ctx": 104968,
+      "final_ctx": 174259,
+      "total_tokens": 11226206,
+      "tokens_over_80k": 9561899,
+      "tokens_over_120k": 5616250,
+      "compactions": 1,
+      "health": "BLOATED",
+      "models": [
+        "gemini-4-neon",
+        "gemini-4-hydrogen"
+      ]
+    },
+    {
+      "id": "session-009",
+      "title": "game-physics-port",
+      "mtime": 1795911725.0834417,
+      "calls": 59,
+      "peak_ctx": 170647,
+      "avg_ctx": 111970,
+      "final_ctx": 170647,
+      "total_tokens": 6674921,
+      "tokens_over_80k": 5964240,
+      "tokens_over_120k": 3885923,
+      "compactions": 0,
+      "health": "BLOATED",
+      "models": [
+        "gemini-4-carbon",
+        "gemini-4-argon",
+        "gemini-4-hydrogen"
+      ]
+    },
+    {
+      "id": "session-010",
+      "title": "short-worker-session-03",
+      "mtime": 1795683476.0138843,
+      "calls": 8,
+      "peak_ctx": 165096,
+      "avg_ctx": 102388,
+      "final_ctx": 165096,
+      "total_tokens": 899150,
+      "tokens_over_80k": 799670,
+      "tokens_over_120k": 330236,
+      "compactions": 0,
+      "health": "BLOATED",
+      "models": [
+        "gemini-flash-worker-agy"
+      ]
+    }
+  ],
+  "recommendations": [
+    {
+      "target": "execution-director",
+      "rule": "Demote reasoning models (Carbon/Argon/Opus) to Flash when context exceeds 60k.",
+      "reason": "Detected 142 high-cost model calls executed deep inside bloated context."
+    },
+    {
+      "target": "antigravity-guide",
+      "rule": "Prompt user for `/compact` before launching secondary sub-tasks in an active session.",
+      "reason": "Only 60 compactions detected across 390 heavy sessions."
+    }
+  ],
+  "sanitization": {
+    "source_window": "2026-11-24 to 2026-12-01 (7d post-FT-v1 stack)",
+    "host_label": "workstation-linux",
+    "session_ids_anonymized": true,
+    "titles_generalized": true
+  }
+}

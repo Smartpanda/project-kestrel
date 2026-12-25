@@ -1,0 +1,221 @@
+{
+  "days": 7,
+  "grade": "D (Urgent Action)",
+  "score": 40,
+  "total_sessions": 80,
+  "total_calls": 11601,
+  "total_tokens": 1407306255,
+  "total_tokens_fmt": "1.41B",
+  "lean_calls": 3932,
+  "lean_pct": 33.9,
+  "bloat_calls": 5350,
+  "bloat_pct": 46.1,
+  "tokens_wasted_over_80k": 1211381034,
+  "tokens_wasted_over_80k_fmt": "1.21B",
+  "tokens_wasted_over_120k": 978624505,
+  "tokens_wasted_over_120k_fmt": "978.6M",
+  "compactions": 40,
+  "high_cost_models_bloated": 886,
+  "buckets": {
+    "under_40k": 1277,
+    "40k_to_80k": 2655,
+    "80k_to_120k": 2319,
+    "over_120k": 5350
+  },
+  "top_bloated": [
+    {
+      "id": "session-001",
+      "title": "web-design-critique",
+      "mtime": 1793996760.054359,
+      "calls": 141,
+      "peak_ctx": 392396,
+      "avg_ctx": 194605,
+      "final_ctx": 114603,
+      "total_tokens": 27604261,
+      "tokens_over_80k": 26450253,
+      "tokens_over_120k": 23013967,
+      "compactions": 1,
+      "health": "BLOATED",
+      "models": [
+        "gemini-3.8-flash-n",
+        "claude-opus-5-5-high",
+        "claude-opus-5-5-medium"
+      ]
+    },
+    {
+      "id": "session-002",
+      "title": "media-library-categorization",
+      "mtime": 1794101906.708883,
+      "calls": 252,
+      "peak_ctx": 256444,
+      "avg_ctx": 114632,
+      "final_ctx": 173727,
+      "total_tokens": 29070350,
+      "tokens_over_80k": 24992677,
+      "tokens_over_120k": 18702590,
+      "compactions": 1,
+      "health": "BLOATED",
+      "models": [
+        "gemini-3.8-flash-n",
+        "gemini-4-argon-trial"
+      ]
+    },
+    {
+      "id": "session-003",
+      "title": "remote-streaming-setup",
+      "mtime": 1793939517.5465553,
+      "calls": 317,
+      "peak_ctx": 256068,
+      "avg_ctx": 125221,
+      "final_ctx": 105543,
+      "total_tokens": 39820244,
+      "tokens_over_80k": 33798754,
+      "tokens_over_120k": 28661188,
+      "compactions": 1,
+      "health": "BLOATED",
+      "models": [
+        "gemini-3.8-flash-n"
+      ]
+    },
+    {
+      "id": "session-004",
+      "title": "remote-client-troubleshooting",
+      "mtime": 1794364775.5917141,
+      "calls": 203,
+      "peak_ctx": 256065,
+      "avg_ctx": 127030,
+      "final_ctx": 30024,
+      "total_tokens": 25872097,
+      "tokens_over_80k": 22227084,
+      "tokens_over_120k": 20537780,
+      "compactions": 1,
+      "health": "BLOATED",
+      "models": [
+        "gemini-3.8-flash"
+      ]
+    },
+    {
+      "id": "session-005",
+      "title": "domain-dns-integration",
+      "mtime": 1793937605.9322217,
+      "calls": 48,
+      "peak_ctx": 256004,
+      "avg_ctx": 151505,
+      "final_ctx": 90746,
+      "total_tokens": 7360416,
+      "tokens_over_80k": 6909652,
+      "tokens_over_120k": 6518911,
+      "compactions": 1,
+      "health": "BLOATED",
+      "models": [
+        "gemini-4-argon-trial"
+      ]
+    },
+    {
+      "id": "session-006",
+      "title": "web-audio-player-debug",
+      "mtime": 1794173543.3733802,
+      "calls": 552,
+      "peak_ctx": 255880,
+      "avg_ctx": 142175,
+      "final_ctx": 209568,
+      "total_tokens": 78785301,
+      "tokens_over_80k": 72484371,
+      "tokens_over_120k": 61777280,
+      "compactions": 2,
+      "health": "BLOATED",
+      "models": [
+        "gemini-3.8-flash-n"
+      ]
+    },
+    {
+      "id": "session-007",
+      "title": "static-site-content-edit",
+      "mtime": 1794106471.7121577,
+      "calls": 323,
+      "peak_ctx": 255874,
+      "avg_ctx": 140155,
+      "final_ctx": 190278,
+      "total_tokens": 45466407,
+      "tokens_over_80k": 41008697,
+      "tokens_over_120k": 36839740,
+      "compactions": 1,
+      "health": "BLOATED",
+      "models": [
+        "gemini-3.8-flash-n",
+        "gemini-4-argon-trial"
+      ]
+    },
+    {
+      "id": "session-008",
+      "title": "cdn-cache-layout-debug",
+      "mtime": 1794282751.5515838,
+      "calls": 253,
+      "peak_ctx": 255852,
+      "avg_ctx": 119858,
+      "final_ctx": 73385,
+      "total_tokens": 30437963,
+      "tokens_over_80k": 25788145,
+      "tokens_over_120k": 22775032,
+      "compactions": 2,
+      "health": "BLOATED",
+      "models": [
+        "gemini-3.8-flash-n",
+        "claude-sonnet-5-5-medium",
+        "unknown"
+      ]
+    },
+    {
+      "id": "session-009",
+      "title": "client-beta-branch-config",
+      "mtime": 1793824823.016104,
+      "calls": 450,
+      "peak_ctx": 255828,
+      "avg_ctx": 133982,
+      "final_ctx": 123124,
+      "total_tokens": 60463048,
+      "tokens_over_80k": 54840852,
+      "tokens_over_120k": 43719598,
+      "compactions": 2,
+      "health": "BLOATED",
+      "models": [
+        "gemini-3.8-flash-n"
+      ]
+    },
+    {
+      "id": "session-010",
+      "title": "realtime-shader-feature",
+      "mtime": 1794261918.7162042,
+      "calls": 635,
+      "peak_ctx": 255768,
+      "avg_ctx": 138981,
+      "final_ctx": 181154,
+      "total_tokens": 88666962,
+      "tokens_over_80k": 80478983,
+      "tokens_over_120k": 70553564,
+      "compactions": 3,
+      "health": "BLOATED",
+      "models": [
+        "gemini-3.8-flash-n"
+      ]
+    }
+  ],
+  "recommendations": [
+    {
+      "target": "execution-director",
+      "rule": "Enforce mandatory session split or /compact at 80k tokens.",
+      "reason": "46.1% of calls operated at >120k context, burning 978.6M tokens."
+    },
+    {
+      "target": "execution-director",
+      "rule": "Demote reasoning models (Carbon/Argon/Opus) to Flash when context exceeds 60k.",
+      "reason": "Detected 886 high-cost model calls executed deep inside bloated context."
+    }
+  ],
+  "sanitization": {
+    "source_window": "2026-11-03 to 2026-11-10 (7d pre-stack baseline)",
+    "host_label": "workstation-linux",
+    "session_ids_anonymized": true,
+    "titles_generalized": true
+  }
+}

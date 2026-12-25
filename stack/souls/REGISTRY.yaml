@@ -1,0 +1,70 @@
+version: "1.0.0"
+default: anansi
+root: ~/Documents/Vault/Machine/Souls
+agent_dir: ~/.gemini/config/agents
+souls:
+  anansi:
+    role: generalist-orchestrator
+    token_budget_cap: 1400
+    files: [anansi/SOUL.md, anansi/OPS_LOG.md]
+    triggers: default|arch|infra|vault|motion
+  kestrel:
+    role: generalist-orchestrator
+    token_budget_cap: 1400
+    files: [kestrel/SOUL.md, kestrel/OPS_LOG.md]
+    triggers: kestrel|macos|m5|studio|ollama|mlx
+  game-modding:
+    role: specialist
+    token_budget_cap: 1400
+    files: [game-modding/SOUL.md, game-modding/OPS_LOG.md]
+    triggers: engine|sandbox|nif|esp|oar|re
+  game-dev:
+    role: specialist
+    token_budget_cap: 1400
+    files: [game-dev/SOUL.md, game-dev/OPS_LOG.md]
+    triggers: godot|3d|level-design|ui-audit|gdscript
+  web-dev:
+    role: specialist
+    token_budget_cap: 1400
+    files: [web-dev/SOUL.md, web-dev/OPS_LOG.md]
+    triggers: html|css|ui|webgl|shader|pwa
+tandem:
+  flight-tracker:
+    role: tandem-auditor
+    token_budget_cap: 1400
+    mode: [subagent, hook-telemetry]
+    runs_alongside: [anansi, game-modding, game-dev, web-dev]
+    files: [flight-tracker/ENTITY.md, flight-tracker/OPS_LOG.md]
+    triggers: scoreboard|bloat|archive|telemetry
+  edge-ops:
+    role: tandem-runner
+    token_budget_cap: 1100
+    parent_soul: anansi
+    mode: [subagent, runner]
+    runs_alongside: [anansi, web-dev]
+    files: [edge-ops/ENTITY.md, edge-ops/OPS_LOG.md]
+    triggers: lxc|edge|services|nginx|tunnel|parity
+  etl-scribe:
+    role: tandem-runner
+    token_budget_cap: 1100
+    parent_soul: anansi
+    mode: [subagent, runner]
+    runs_alongside: [anansi]
+    files: [etl-scribe/ENTITY.md, etl-scribe/OPS_LOG.md]
+    triggers: etl|pdf|csv|sqlite|collectors
+  mesh-forge:
+    role: tandem-runner
+    token_budget_cap: 1100
+    parent_soul: game-dev
+    mode: [subagent, runner]
+    runs_alongside: [game-dev]
+    files: [mesh-forge/ENTITY.md, mesh-forge/OPS_LOG.md]
+    triggers: bpy|blender|glb|gtx970|import
+  verify-gate:
+    role: tandem-runner
+    token_budget_cap: 1100
+    parent_soul: anansi
+    mode: [subagent, runner]
+    runs_alongside: [web-dev, game-dev, game-modding]
+    files: [verify-gate/ENTITY.md, verify-gate/OPS_LOG.md]
+    triggers: build-mjs|sha256|prng|smoke|verify-all
