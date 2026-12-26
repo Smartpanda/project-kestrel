@@ -548,8 +548,9 @@ class TestSecurityAndRedaction(unittest.TestCase):
                 tok1 = security.load_or_create_token(run_dir)
                 tok_file = run_dir / "pairing_token"
                 self.assertTrue(tok_file.is_file())
-                mode = stat.S_IMODE(tok_file.stat().st_mode)
-                self.assertEqual(mode, 0o600)
+                if os.name != "nt":
+                    mode = stat.S_IMODE(tok_file.stat().st_mode)
+                    self.assertEqual(mode, 0o600)
                 tok2 = security.load_or_create_token(run_dir)
                 self.assertEqual(tok1, tok2)
             with mock.patch.dict(os.environ, {"KESTREL_PAIRING_TOKEN": "env-override-secret"}):
@@ -1215,7 +1216,8 @@ class TestLoggingProxy(unittest.TestCase):
 
             # Verify file perms, absence of secret key & prompt content, and event accuracy.
             self.assertTrue(log_path.is_file())
-            self.assertEqual(stat.S_IMODE(log_path.stat().st_mode) & 0o077, 0)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(log_path.stat().st_mode) & 0o077, 0)
             log_text = log_path.read_text(encoding="utf-8")
             self.assertNotIn(secret_key, log_text)
             self.assertNotIn("Authorization", log_text)

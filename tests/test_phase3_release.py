@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import pathlib
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -230,10 +231,17 @@ class Phase3ReleaseTests(unittest.TestCase):
             [sys.executable, str(REPO_ROOT / "app" / "kestrel.py"), "--help"],
             [sys.executable, str(REPO_ROOT / "app" / "server.py"), "--help"],
             [sys.executable, str(REPO_ROOT / "app" / "push_client.py"), "--help"],
-            ["bash", str(REPO_ROOT / "app" / "ctl.sh"), "--help"],
-            ["bash", str(REPO_ROOT / "app" / "build-app.sh"), "--help"],
-            ["bash", str(REPO_ROOT / "stack" / "install.sh"), "--dry-run"],
         ]
+        if os.name != "nt":
+            commands.extend([
+                ["bash", str(REPO_ROOT / "app" / "ctl.sh"), "--help"],
+                ["bash", str(REPO_ROOT / "app" / "build-app.sh"), "--help"],
+                ["bash", str(REPO_ROOT / "stack" / "install.sh"), "--dry-run"],
+            ])
+        elif shutil.which("pwsh"):
+            commands.append(
+                ["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(REPO_ROOT / "app" / "build-win.ps1"), "-DryRun"]
+            )
         for cmd in commands:
             proc = subprocess.run(
                 cmd,

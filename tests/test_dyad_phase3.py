@@ -84,13 +84,32 @@ def _stop_kestrel_server(httpd: server.KestrelHTTPServer, t: threading.Thread) -
 def _spawn_lock_holder(lock_path: pathlib.Path) -> tuple[subprocess.Popen[str], str]:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     code = (
-        "import fcntl, sys\n"
-        "fh = open(sys.argv[1], 'a+')\n"
-        "fcntl.flock(fh.fileno(), fcntl.LOCK_EX)\n"
-        "print('LOCKED', flush=True)\n"
-        "sys.stdin.readline()\n"
-        "fcntl.flock(fh.fileno(), fcntl.LOCK_UN)\n"
-        "fh.close()\n"
+        "import sys\n"
+        "try:\n"
+        "    import fcntl\n"
+        "    msvcrt = None\n"
+        "except ImportError:\n"
+        "    fcntl = None\n"
+        "    import msvcrt\n"
+        "fh = open(sys.argv[1], 'a+b')\n"
+        "try:\n"
+        "    if fcntl is not None:\n"
+        "        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)\n"
+        "    else:\n"
+        "        fh.seek(0)\n"
+        "        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)\n"
+        "    print('LOCKED', flush=True)\n"
+        "    sys.stdin.readline()\n"
+        "finally:\n"
+        "    try:\n"
+        "        if fcntl is not None:\n"
+        "            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)\n"
+        "        else:\n"
+        "            fh.seek(0)\n"
+        "            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)\n"
+        "    except OSError:\n"
+        "        pass\n"
+        "    fh.close()\n"
     )
     proc = subprocess.Popen(
         [sys.executable, "-c", code, str(lock_path)],
@@ -186,9 +205,18 @@ class TestDyadPhase3(unittest.TestCase):
                 self.assertIn("lock_contended", c_diag["warnings"])
                 self.assertTrue(c_diag["recovery_hint"])
             finally:
-                assert proc.stdin is not None
-                proc.stdin.write("\n")
-                proc.stdin.flush()
+                if proc.poll() is None and proc.stdin is not None:
+                    try:
+                        proc.stdin.write("\n")
+                        proc.stdin.flush()
+                    except OSError:
+                        pass
+                for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                    if pipe is not None:
+                        try:
+                            pipe.close()
+                        except OSError:
+                            pass
                 proc.wait(timeout=3.0)
 
     def test_prescription_observability_resanitization_and_token_lab_error(self) -> None:
@@ -369,9 +397,18 @@ class TestDyadPhase3(unittest.TestCase):
                     self.assertEqual(err_body["code"], "dyad_lock_busy")
                     self.assertEqual(err_body["retry_after_s"], 1)
                 finally:
-                    assert proc.stdin is not None
-                    proc.stdin.write("\n")
-                    proc.stdin.flush()
+                    if proc.poll() is None and proc.stdin is not None:
+                        try:
+                            proc.stdin.write("\n")
+                            proc.stdin.flush()
+                        except OSError:
+                            pass
+                    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                        if pipe is not None:
+                            try:
+                                pipe.close()
+                            except OSError:
+                                pass
                     proc.wait(timeout=3.0)
             finally:
                 _stop_kestrel_server(httpd, thread)

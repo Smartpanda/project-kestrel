@@ -217,20 +217,39 @@ class _BlackholeServer:
 
 def _spawn_lock_holder(lock_paths: list[pathlib.Path], hold_s: float) -> subprocess.Popen[str]:
     script = (
-        "import fcntl, json, sys, time\n"
+        "import json, sys, time\n"
+        "try:\n"
+        "    import fcntl\n"
+        "    msvcrt = None\n"
+        "except ImportError:\n"
+        "    fcntl = None\n"
+        "    import msvcrt\n"
         "paths = json.loads(sys.argv[1])\n"
         "hold_s = float(sys.argv[2])\n"
         "fhs = []\n"
-        "for p in paths:\n"
-        "    fh = open(p, 'a+', encoding='utf-8')\n"
-        "    fcntl.flock(fh.fileno(), fcntl.LOCK_EX)\n"
-        "    fhs.append(fh)\n"
-        "sys.stdout.write('LOCKED\\n')\n"
-        "sys.stdout.flush()\n"
-        "time.sleep(hold_s)\n"
-        "for fh in fhs:\n"
-        "    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)\n"
-        "    fh.close()\n"
+        "try:\n"
+        "    for p in paths:\n"
+        "        fh = open(p, 'a+b')\n"
+        "        if fcntl is not None:\n"
+        "            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)\n"
+        "        else:\n"
+        "            fh.seek(0)\n"
+        "            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)\n"
+        "        fhs.append(fh)\n"
+        "    sys.stdout.write('LOCKED\\n')\n"
+        "    sys.stdout.flush()\n"
+        "    time.sleep(hold_s)\n"
+        "finally:\n"
+        "    for fh in fhs:\n"
+        "        try:\n"
+        "            if fcntl is not None:\n"
+        "                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)\n"
+        "            else:\n"
+        "                fh.seek(0)\n"
+        "                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)\n"
+        "        except OSError:\n"
+        "            pass\n"
+        "        fh.close()\n"
     )
     proc = subprocess.Popen(
         [sys.executable, "-c", script, json.dumps([str(p) for p in lock_paths]), str(hold_s)],
@@ -243,6 +262,11 @@ def _spawn_lock_holder(lock_paths: list[pathlib.Path], hold_s: float) -> subproc
     if ready != "LOCKED":
         stderr = proc.stderr.read() if proc.stderr else ""
         proc.kill()
+        if proc.stdout:
+            proc.stdout.close()
+        if proc.stderr:
+            proc.stderr.close()
+        proc.wait(timeout=3.0)
         raise RuntimeError(f"Lock holder failed to acquire locks: {ready!r} {stderr!r}")
     return proc
 

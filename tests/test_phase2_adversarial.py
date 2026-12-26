@@ -107,6 +107,7 @@ def _http_request(
         conn.close()
 
 
+@unittest.skipIf(os.name == "nt", "POSIX ctl.sh lifecycle tests require POSIX shell environment")
 class TestCtlHookLifecycle(unittest.TestCase):
     """Verify ctl.sh hook key alignment, dry-run safety, backup, and corrupt-file guard."""
 

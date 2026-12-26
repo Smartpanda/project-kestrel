@@ -572,6 +572,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(shell_true_hits, [], f"shell=True found at lines: {shell_true_hits}")
         self.assertNotRegex(source, r"\bshell\s*=\s*True\b")
 
+    @unittest.skipIf(os.name == "nt", "POSIX bash syntax check")
     def test_ctl_sh_syntax(self) -> None:
         proc = subprocess.run(
             ["bash", "-n", str(APP_DIR / "ctl.sh")],
