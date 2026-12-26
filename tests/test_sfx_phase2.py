@@ -244,6 +244,24 @@ class TestSfxPhase2(unittest.TestCase):
         self.assertIn("r.status === 200", sw_text)
         self.assertNotIn("if (r && r.ok)", sw_text)
 
+    def test_running_state_drone_pitch_lock_and_cue(self) -> None:
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        self.assertIn('function playRunningCue()', html)
+        self.assertIn('if (nextState === "RUNNING")', html)
+        self.assertIn('playRunningCue();', html)
+        m = re.search(r'if \(st === "RUNNING"\)\s*\{(.*?)\n    \}', html, flags=re.DOTALL)
+        self.assertIsNotNone(m, "Missing RUNNING drone profile branch")
+        block = m.group(1)
+        saw_m = re.search(r"sawHz:\s*([0-9.]+)", block)
+        sq_m = re.search(r"sqHz:\s*([0-9.]+)", block)
+        gain_m = re.search(r"droneGain:\s*([0-9.]+)", block)
+        self.assertIsNotNone(saw_m)
+        self.assertIsNotNone(sq_m)
+        self.assertIsNotNone(gain_m)
+        self.assertAlmostEqual(float(saw_m.group(1)), 73.42, places=2)
+        self.assertAlmostEqual(float(sq_m.group(1)), 55.00, places=2)
+        self.assertAlmostEqual(float(gain_m.group(1)), 0.098, delta=0.01)
+
 
 if __name__ == "__main__":
     unittest.main()

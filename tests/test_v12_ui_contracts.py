@@ -673,6 +673,36 @@ const fetchJson = (url) => new Promise((resolve) => pending.push({{ url, resolve
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
 
+    def test_running_state_frontend_contracts(self) -> None:
+        html = self.html
+        for token in (
+            'data-set-state="RUNNING"',
+            'title="Hotkey 6"',
+            'data-pipe="RUNNING"',
+            "grid-template-columns: repeat(6, minmax(0, 1fr));",
+            'const VALID_STATES = ["IDLE", "THINKING", "EXECUTING", "RUNNING", "SUBAGENT", "COMPLETE"];',
+            'RUNNING: "OP-04"',
+            'SUBAGENT: "OP-05"',
+            'COMPLETE: "OP-06"',
+            'RUNNING: "04 // 実行"',
+            'RUNNING: "演算実行 // CODE-RUN"',
+            'RUNNING: "実行 · RUN"',
+            'RUNNING: "RUN"',
+            "--eva-run: #3898ff;",
+            "--eva-run: #00d4e8;",
+            "--eva-run: #22b8cf;",
+            "--eva-run: #ededed;",
+            "function drawRunningLayer(",
+            "drawRunningLayer(cx, cy, minDim, anim.t, wRun, reduced, pal);",
+            'body[data-state="RUNNING"] .hazard-strip',
+            'body[data-state="RUNNING"] .strike-badge',
+            'key === "6"',
+        ):
+            self.assertIn(token, html, f"Missing RUNNING contract token: {token}")
+        self.assertNotIn("ctx.shadowBlur", html[html.find("function drawRunningLayer("):html.find("function drawSubagentLayer(")])
+        for bp in ("1728px", "1480px", "1366px", "1280px"):
+            self.assertIn(f"max-width: {bp}", html, f"Missing responsive breakpoint {bp}")
+
 
 if __name__ == "__main__":
     unittest.main()

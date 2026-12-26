@@ -45,6 +45,8 @@
     --eva-exec-rgb: 227, 28, 24;
     --eva-exec-hi: #ff8c7a;
     --hazard-dark: #120607;
+    --eva-run: #00d4e8;
+    --eva-run-rgb: 0, 212, 232;
     --eva-sub: #c054ff;
     --eva-sub-rgb: 192, 84, 255;
     --eva-done: #5ee39b;
@@ -76,6 +78,8 @@
     --eva-exec-rgb: 255, 51, 0;
     --eva-exec-hi: #ff9170;
     --hazard-dark: #140705;
+    --eva-run: #3898ff;
+    --eva-run-rgb: 56, 152, 255;
     --eva-sub: #ffcc00;
     --eva-sub-rgb: 255, 204, 0;
     --eva-done: #5ee39b;
@@ -107,6 +111,8 @@
     --eva-exec-rgb: 224, 54, 28;
     --eva-exec-hi: #f28a7a;
     --hazard-dark: #140807;
+    --eva-run: #22b8cf;
+    --eva-run-rgb: 34, 184, 207;
     --eva-sub: #9d7cff;
     --eva-sub-rgb: 157, 124, 255;
     --eva-done: #5ee39b;
@@ -138,6 +144,8 @@
     --eva-exec-rgb: 255, 255, 255;
     --eva-exec-hi: #ffffff;
     --hazard-dark: #141414;
+    --eva-run: #ededed;
+    --eva-run-rgb: 237, 237, 237;
     --eva-sub: #d4d4d4;
     --eva-sub-rgb: 212, 212, 212;
     --eva-done: #d4d4d4;
@@ -160,6 +168,12 @@
     --accent: var(--eva-exec);
     --accent-rgb: var(--eva-exec-rgb);
     --accent-secondary: var(--eva-think);
+  }
+
+  body[data-state="RUNNING"] {
+    --accent: var(--eva-run);
+    --accent-rgb: var(--eva-run-rgb);
+    --accent-secondary: var(--eva-idle);
   }
 
   body[data-state="SUBAGENT"] {
@@ -332,6 +346,26 @@
     animation-direction: reverse;
   }
 
+  body[data-state="RUNNING"] .hazard-rail {
+    opacity: 0.90;
+    border-color: rgba(var(--eva-run-rgb), 0.58);
+  }
+
+  body[data-state="RUNNING"] .hazard-strip {
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(var(--eva-run-rgb), 0.72) 0px,
+      rgba(var(--eva-run-rgb), 0.72) 10px,
+      var(--hazard-dark) 10px,
+      var(--hazard-dark) 22px
+    );
+    animation: hazardSlide 1.65s linear infinite;
+  }
+
+  body[data-state="RUNNING"] .hazard-rail.bottom .hazard-strip {
+    animation-direction: reverse;
+  }
+
   body[data-state="SUBAGENT"] .hazard-rail {
     opacity: 0.92;
     border-color: rgba(var(--eva-sub-rgb), 0.56);
@@ -444,6 +478,14 @@
   body[data-state="EXECUTING"] .strike-badge {
     display: inline-flex;
     animation: strikePulse 0.85s ease-in-out infinite alternate;
+  }
+
+  body[data-state="RUNNING"] .strike-badge {
+    display: inline-flex;
+    background: var(--eva-run);
+    border-color: var(--text-main);
+    color: var(--bg-void);
+    animation: strikePulse 1.15s ease-in-out infinite alternate;
   }
 
   body[data-state="SUBAGENT"] .strike-badge {
@@ -866,6 +908,7 @@
   .chat-dd-led[data-state="IDLE"] { background: var(--eva-idle); }
   .chat-dd-led[data-state="THINKING"] { background: var(--eva-think); }
   .chat-dd-led[data-state="EXECUTING"] { background: var(--eva-exec); }
+  .chat-dd-led[data-state="RUNNING"] { background: var(--eva-run); }
   .chat-dd-led[data-state="SUBAGENT"] { background: var(--eva-sub); }
   .chat-dd-led[data-state="COMPLETE"] { background: var(--eva-done); }
 
@@ -1537,12 +1580,12 @@
   }
   body[data-theme="mono"] .agent-lane[data-pilot="1"]::before { background: #b8b8b8; }
 
-  /* LB-05 Tactical 5-Stage Pipeline Rail */
+  /* LB-05 Tactical 6-Stage Pipeline Rail */
   .op-pipeline {
     position: relative;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 3px;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 2px;
     margin-top: 6px;
     padding: 2px;
     background: rgba(var(--bg-void-rgb), 0.18);
@@ -1954,6 +1997,7 @@
   .flux-slot[data-bar-state="IDLE"] .flux-bar { background: rgba(var(--eva-idle-rgb), 0.72); }
   .flux-slot[data-bar-state="THINKING"] .flux-bar { background: rgba(var(--eva-think-rgb), 0.86); }
   .flux-slot[data-bar-state="EXECUTING"] .flux-bar { background: rgba(var(--eva-exec-rgb), 0.92); }
+  .flux-slot[data-bar-state="RUNNING"] .flux-bar { background: rgba(var(--eva-run-rgb), 0.92); }
   .flux-slot[data-bar-state="SUBAGENT"] .flux-bar { background: rgba(var(--eva-sub-rgb), 0.9); }
   .flux-slot[data-bar-state="COMPLETE"] .flux-bar { background: rgba(var(--eva-done-rgb), 0.92); }
 
@@ -1964,6 +2008,7 @@
 
   .flux-slot[data-latest="1"][data-bar-state="THINKING"] .flux-bar { background: var(--eva-think); }
   .flux-slot[data-latest="1"][data-bar-state="EXECUTING"] .flux-bar { background: var(--eva-exec-hi); }
+  .flux-slot[data-latest="1"][data-bar-state="RUNNING"] .flux-bar { background: var(--eva-run); }
   .flux-slot[data-latest="1"][data-bar-state="SUBAGENT"] .flux-bar { background: var(--eva-sub); }
   .flux-slot[data-latest="1"][data-bar-state="COMPLETE"] .flux-bar { background: var(--eva-done); }
   .flux-slot[data-latest="1"][data-bar-state="IDLE"] .flux-bar { background: var(--eva-idle); }
@@ -2179,6 +2224,13 @@
     display: block;
   }
 
+  body[data-state="RUNNING"] .exec-marquee {
+    display: block;
+    background: rgba(var(--eva-run-rgb), 0.14);
+    border-color: rgba(var(--eva-run-rgb), 0.52);
+    color: var(--eva-run);
+  }
+
   body[data-state="SUBAGENT"] .exec-marquee {
     display: block;
     background: rgba(var(--eva-sub-rgb), 0.14);
@@ -2229,6 +2281,7 @@
   .log-row[data-state="IDLE"] { border-left-color: var(--eva-idle); }
   .log-row[data-state="THINKING"] { border-left-color: var(--eva-think); }
   .log-row[data-state="EXECUTING"] { border-left-color: var(--eva-exec); background: rgba(var(--eva-exec-rgb), 0.09); }
+  .log-row[data-state="RUNNING"] { border-left-color: var(--eva-run); background: rgba(var(--eva-run-rgb), 0.09); }
   .log-row[data-state="SUBAGENT"] { border-left-color: var(--eva-sub); background: rgba(var(--eva-sub-rgb), 0.08); }
   .log-row[data-state="COMPLETE"] { border-left-color: var(--eva-done); background: rgba(var(--eva-done-rgb), 0.06); }
 
@@ -2261,6 +2314,7 @@
   .log-row[data-state="IDLE"] .log-st { color: var(--eva-idle); }
   .log-row[data-state="THINKING"] .log-st { color: var(--eva-think); }
   .log-row[data-state="EXECUTING"] .log-st { color: var(--eva-exec); }
+  .log-row[data-state="RUNNING"] .log-st { color: var(--eva-run); }
   .log-row[data-state="SUBAGENT"] .log-st { color: var(--eva-sub); }
   .log-row[data-state="COMPLETE"] .log-st { color: var(--eva-done); }
 
@@ -2312,6 +2366,7 @@
   .log-row[data-state="IDLE"] .log-bar-fill { background: var(--eva-idle); }
   .log-row[data-state="THINKING"] .log-bar-fill { background: var(--eva-think); }
   .log-row[data-state="EXECUTING"] .log-bar-fill { background: var(--eva-exec); }
+  .log-row[data-state="RUNNING"] .log-bar-fill { background: var(--eva-run); }
   .log-row[data-state="SUBAGENT"] .log-bar-fill { background: var(--eva-sub); }
   .log-row[data-state="COMPLETE"] .log-bar-fill { background: var(--eva-done); }
 
@@ -2359,48 +2414,49 @@
 
   /* Laptop-band density compaction (1280px–1728px) -> 0px horizontal clip */
   @media (max-width: 1728px) {
-    .top-bar { gap: 6px; padding: 7px 10px; }
+    .top-bar { gap: 5px; padding: 7px 9px; }
     .brand-cluster { gap: 5px; min-width: 0; }
-    .brand-mark { font-size: 15px; letter-spacing: 0.12em; }
-    .controls-cluster { gap: 3px; }
-    .fui-btn { padding: 3px 5px; font-size: 10px; letter-spacing: 0.05em; }
-    .fui-vol-wrap { padding: 0 5px; gap: 4px; }
-    .fui-vol-slider { width: 40px; }
-    .chat-link-wrap { flex: 0 1 148px; min-width: 0; }
-    .chat-link-btn { max-width: 148px; }
-    .strike-badge { padding: 2px 7px; gap: 4px; font-size: 10px; letter-spacing: 0.08em; }
-    .sse-status { padding: 2px 6px; gap: 4px; font-size: 9.5px; }
-    .mode-tab.deck-flip-btn { padding: 3px 7px; font-size: 10px; }
+    .brand-mark { font-size: 14.5px; letter-spacing: 0.11em; }
+    .controls-cluster { gap: 2px; }
+    .fui-btn { padding: 3px 4px; font-size: 9.5px; letter-spacing: 0.04em; }
+    .fui-vol-wrap { padding: 0 4px; gap: 3px; }
+    .fui-vol-slider { width: 38px; }
+    .chat-link-wrap { flex: 0 1 138px; min-width: 0; }
+    .chat-link-btn { max-width: 138px; }
+    .strike-badge { padding: 2px 6px; gap: 4px; font-size: 9.5px; letter-spacing: 0.07em; }
+    .sse-status { padding: 2px 5px; gap: 3px; font-size: 9px; }
+    .mode-tab.deck-flip-btn { padding: 3px 6px; font-size: 9.5px; }
   }
 
   @media (max-width: 1480px) {
-    .top-bar { padding: 7px 10px; gap: 6px; }
-    .brand-cluster { gap: 6px; }
-    .brand-mark { font-size: 14px; letter-spacing: 0.11em; }
+    .top-bar { padding: 6px 8px; gap: 5px; }
+    .brand-cluster { gap: 4px; }
+    .brand-mark { font-size: 13.5px; letter-spacing: 0.09em; }
     .brand-mark .brand-sub { display: none; }
-    .state-tag { padding: 2px 6px; font-size: 10.5px; letter-spacing: 0.08em; }
-    .mode-tab.deck-flip-btn { padding: 3px 6px; font-size: 9.5px; letter-spacing: 0.04em; }
-    .controls-cluster { gap: 3px; }
-    .fui-btn { padding: 3px 5px; font-size: 9.5px; letter-spacing: 0.04em; }
-    .fui-vol-wrap { padding: 0 4px; gap: 3px; }
-    .fui-vol-slider { width: 36px; }
-    .fui-vol-val { font-size: 9px; min-width: 2.1ch; }
-    .chat-link-wrap { flex-basis: 132px; }
-    .chat-link-btn { max-width: 132px; font-size: 9.5px; padding: 3px 5px; }
-    .strike-badge { padding: 2px 6px; font-size: 10px; letter-spacing: 0.08em; }
+    .state-tag { padding: 2px 5px; font-size: 9.5px; letter-spacing: 0.06em; }
+    .mode-tab.deck-flip-btn { padding: 3px 5px; font-size: 9px; letter-spacing: 0.03em; }
+    .controls-cluster { gap: 2px; }
+    .fui-btn { padding: 2px 4px; font-size: 9px; letter-spacing: 0.02em; }
+    .fui-vol-wrap { padding: 0 3px; gap: 2px; }
+    .fui-vol-slider { width: 32px; }
+    .fui-vol-val { font-size: 8.5px; min-width: 2ch; }
+    .chat-link-wrap { flex-basis: 120px; }
+    .chat-link-btn { max-width: 120px; font-size: 9px; padding: 2px 4px; }
+    .strike-badge { padding: 2px 5px; font-size: 9.5px; letter-spacing: 0.06em; }
     .stage-grid { padding: 10px 12px; gap: 10px; }
   }
 
   @media (max-width: 1366px) {
-    .top-bar { padding: 6px 8px; gap: 5px; }
-    .brand-cluster { gap: 5px; }
+    .top-bar { padding: 5px 6px; gap: 4px; }
+    .brand-cluster { gap: 4px; }
     .controls-cluster { gap: 2px; }
     .sse-status { display: none; }
-    .fui-btn { padding: 3px 4px; font-size: 9px; letter-spacing: 0.02em; }
-    .fui-vol-slider { width: 32px; }
-    .chat-link-wrap { flex-basis: 120px; }
-    .chat-link-btn { max-width: 120px; }
-    .state-tag { padding: 2px 5px; font-size: 10px; }
+    .fui-btn { padding: 2px 3px; font-size: 8.5px; letter-spacing: 0.01em; }
+    .fui-vol-slider { width: 28px; }
+    .chat-link-wrap { flex-basis: 112px; }
+    .chat-link-btn { max-width: 112px; }
+    .state-tag { padding: 2px 4px; font-size: 9px; }
+    .btn-sep { margin: 0 1px; }
   }
 
   @media (max-width: 1260px) {
@@ -2861,6 +2917,8 @@
   @media (prefers-reduced-motion: reduce) {
     body[data-state="EXECUTING"] .hazard-strip,
     body[data-state="EXECUTING"] .strike-badge,
+    body[data-state="RUNNING"] .hazard-strip,
+    body[data-state="RUNNING"] .strike-badge,
     body[data-state="SUBAGENT"] .hazard-strip,
     body[data-state="SUBAGENT"] .strike-badge,
     .exec-marquee-track,
@@ -3333,6 +3391,7 @@
         <button class="fui-btn state-btn active" data-set-state="IDLE" title="Hotkey 1">[1] IDLE</button>
         <button class="fui-btn state-btn" data-set-state="THINKING" title="Hotkey 2">[2] THINK</button>
         <button class="fui-btn state-btn" data-set-state="EXECUTING" title="Hotkey 3">[3] EXEC</button>
+        <button class="fui-btn state-btn" data-set-state="RUNNING" title="Hotkey 6">[6] RUN</button>
         <button class="fui-btn state-btn" data-set-state="COMPLETE" title="Hotkey 4">[4] DONE</button>
         <button class="fui-btn state-btn" data-set-state="SUBAGENT" title="Hotkey 5">[5] SUB</button>
         <span class="btn-sep" aria-hidden="true"></span>
@@ -3390,6 +3449,7 @@
             <span class="op-pipe-seg" data-pipe="IDLE" data-active="1">待機 IDLE</span>
             <span class="op-pipe-seg" data-pipe="THINKING" data-active="0">思考 THINK</span>
             <span class="op-pipe-seg" data-pipe="EXECUTING" data-active="0">作戦 STRIKE</span>
+            <span class="op-pipe-seg" data-pipe="RUNNING" data-active="0">実行 RUN</span>
             <span class="op-pipe-seg" data-pipe="SUBAGENT" data-active="0">分遣 SUB</span>
             <span class="op-pipe-seg" data-pipe="COMPLETE" data-active="0">完了 LOCK</span>
           </div>
@@ -4043,6 +4103,7 @@
       thinkMid: [255, 168, 72],
       thinkHi:  [255, 206, 138],
       exec:     [227, 28, 24],
+      run:      [0, 212, 232],
       sub:      [192, 84, 255],
       done:     [94, 227, 155],
       frame:    [240, 135, 36],
@@ -4067,6 +4128,7 @@
       thinkMid: [214, 122, 255],
       thinkHi:  [245, 158, 11],
       exec:     [255, 51, 0],
+      run:      [56, 152, 255],
       sub:      [255, 204, 0],
       done:     [94, 227, 155],
       frame:    [245, 158, 11],
@@ -4091,6 +4153,7 @@
       thinkMid: [228, 202, 138],
       thinkHi:  [244, 227, 182],
       exec:     [224, 54, 28],
+      run:      [34, 184, 207],
       sub:      [157, 124, 255],
       done:     [94, 227, 155],
       frame:    [213, 180, 101],
@@ -4115,6 +4178,7 @@
       thinkMid: [236, 236, 236],
       thinkHi:  [250, 250, 250],
       exec:     [255, 255, 255],
+      run:      [237, 237, 237],
       sub:      [212, 212, 212],
       done:     [212, 212, 212],
       frame:    [233, 233, 233],
@@ -4145,11 +4209,12 @@
 
   let activeThemePalette = EVA_THEMES.helios;
 
-  const VALID_STATES = ["IDLE", "THINKING", "EXECUTING", "SUBAGENT", "COMPLETE"];
+  const VALID_STATES = ["IDLE", "THINKING", "EXECUTING", "RUNNING", "SUBAGENT", "COMPLETE"];
   const STATE_LABELS = {
     IDLE: "待機モード // NOMINAL",
     THINKING: "思考解析 // HEX-SYNC",
     EXECUTING: "作戦遂行 // STRIKE",
+    RUNNING: "演算実行 // CODE-RUN",
     SUBAGENT: "分遣接続 // UPLINK",
     COMPLETE: "検証完了 // VERIFIED"
   };
@@ -4157,6 +4222,7 @@
     IDLE: "待機 · IDLE",
     THINKING: "思考 · THINK",
     EXECUTING: "作戦 · EXEC",
+    RUNNING: "実行 · RUN",
     SUBAGENT: "分遣 · SUB",
     COMPLETE: "完了 · DONE"
   };
@@ -4164,20 +4230,23 @@
     IDLE: "OP-01",
     THINKING: "OP-02",
     EXECUTING: "OP-03",
-    SUBAGENT: "OP-04",
-    COMPLETE: "OP-05"
+    RUNNING: "OP-04",
+    SUBAGENT: "OP-05",
+    COMPLETE: "OP-06"
   };
   const PHASE_WATERMARKS = {
     IDLE: "01 // 待機",
     THINKING: "02 // 思考",
     EXECUTING: "03 // 作戦",
-    SUBAGENT: "04 // 分遣",
-    COMPLETE: "05 // 完了"
+    RUNNING: "04 // 実行",
+    SUBAGENT: "05 // 分遣",
+    COMPLETE: "06 // 完了"
   };
   const LOG_BADGE = {
     IDLE: "IDLE",
     THINKING: "THNK",
     EXECUTING: "EXEC",
+    RUNNING: "RUN",
     SUBAGENT: "SUB",
     COMPLETE: "DONE"
   };
@@ -4213,6 +4282,15 @@
         running_total: 1, running_mains: 1, running_subagents: 0, pinned_subagents: 0, pending_spawns: 0,
         tier_counts: { CARBON: 1, NEON: 0, HELIUM: 0, HYDROGEN: 0, FLASH: 0, OTHER: 0 },
         units: [{ id: "demo-main", kind: "MAIN", parent_id: "", tier: "CARBON", model: "carbon", label: "STRIKE", state: "EXECUTING", tool: "verify_all.gd", pinned: true, age_s: 0.2 }]
+      }
+    },
+    RUNNING: {
+      state: "RUNNING", tool: "run_command", task: "Executing Python test suite & headless DOM checks",
+      tokens: 4120, context_tokens: 58400, quota_pct: 61.4,
+      agents: {
+        running_total: 1, running_mains: 1, running_subagents: 0, pinned_subagents: 0, pending_spawns: 0,
+        tier_counts: { CARBON: 1, NEON: 0, HELIUM: 0, HYDROGEN: 0, FLASH: 0, OTHER: 0 },
+        units: [{ id: "demo-run", kind: "MAIN", parent_id: "", tier: "CARBON", model: "carbon", label: "RUN", state: "RUNNING", tool: "run_command", pinned: true, age_s: 0.4 }]
       }
     },
     SUBAGENT: {
@@ -5178,6 +5256,22 @@
         tau: 0.24
       };
     }
+    if (st === "RUNNING") {
+      const idx = Math.min(6, Math.max(1, nTotal));
+      return {
+        state: st, runningTotal: nTotal, runningSubagents: nSubs,
+        sawHz: 73.42, sawDetune: 9.0 + nTotal * 1.2, sawGain: 0.24,
+        sqHz: 55.00, sqDetune: 0, sqGain: 0.23,
+        bassLP: 410 + nTotal * 34, bassQ: 2.6,
+        lfoHz: Math.min(1.85, 0.92 + nTotal * 0.10), lfoBassDepth: 56, lfoHarmDepth: 78,
+        harmSqHz: HARM_SQ_STEPS[idx], harmSawHz: HARM_SAW_STEPS[idx],
+        harmSqDetune: 0, harmSawDetune: 7 + nTotal * 1.4,
+        harmLP: 640 + nTotal * 92, harmQ: 2.85,
+        harmGain: 0.042 + Math.min(0.058, nTotal * 0.011),
+        droneGain: 0.098 + Math.min(0.032, nTotal * 0.006),
+        tau: 0.26
+      };
+    }
     if (st === "SUBAGENT") {
       const idx = Math.min(6, Math.max(1, nSubs + Math.ceil(nTotal * 0.5)));
       return {
@@ -5480,6 +5574,10 @@
       wavMidCutoff = 1150;
       wavMidTarget = 0.34;
       wavSubTarget = 0.28;
+    } else if (p.state === "RUNNING") {
+      wavMidCutoff = 920;
+      wavMidTarget = 0.32;
+      wavSubTarget = 0.26;
     } else if (p.state === "SUBAGENT") {
       wavMidCutoff = 1500;
       wavMidTarget = 0.35;
@@ -5860,8 +5958,45 @@
     vLatch.bindPrimary(step2Osc);
   }
 
+  function playRunningCue() {
+    if (store.muted || !audioCtx || audioCtx.state !== "running") return;
+    if (!canTriggerSfx("state")) return;
+    const bus = initAudioBus(audioCtx);
+    const now = audioCtx.currentTime;
+    const vLo = createSfxVoice(audioCtx, bus, 0.26);
+    const loOsc = triggerDualSaw(audioCtx, vLo.out, now, 0.072, {
+      fStart: 73.42,
+      fEnd: 110.00,
+      detuneCents: 6,
+      hpFreq: 55,
+      lpStart: 920,
+      lpEnd: 2400,
+      lpQ: 2.4,
+      attackSec: 0.004,
+      peakGain: 0.092
+    });
+    vLo.bindPrimary(loOsc);
+    const vHi = createSfxVoice(audioCtx, bus, 0.30);
+    const hiOsc = triggerDualSaw(audioCtx, vHi.out, now + 0.036, 0.064, {
+      fStart: 293.66,
+      fEnd: 220.00,
+      detuneCents: 5,
+      hpFreq: 210,
+      lpStart: 2800,
+      lpEnd: 1200,
+      lpQ: 1.9,
+      attackSec: 0.003,
+      peakGain: 0.056
+    });
+    vHi.bindPrimary(hiOsc);
+  }
+
   function playStateCue(nextState) {
     if (store.muted || !audioCtx || audioCtx.state !== "running") return;
+    if (nextState === "RUNNING") {
+      playRunningCue();
+      return;
+    }
     if (nextState !== "THINKING" && nextState !== "EXECUTING") return;
     if (!canTriggerSfx("state")) return;
     const bus = initAudioBus(audioCtx);
@@ -6385,7 +6520,7 @@
     const ageMs = getChatAgeMs(chat, nowMs);
     const st = String(chat.state || "IDLE").toUpperCase();
     const events = Number(chat.events) || 0;
-    if ((st === "THINKING" || st === "EXECUTING") && ageMs !== null && ageMs >= 90000) {
+    if ((st === "THINKING" || st === "EXECUTING" || st === "RUNNING") && ageMs !== null && ageMs >= 90000) {
       return "stalled";
     }
     if (events > 0 && ageMs !== null && ageMs < LIVE_FRESH_MS) {
@@ -6407,7 +6542,7 @@
     if (active) {
       const aSt = String(active.state || "IDLE").toUpperCase();
       const aAge = getChatAgeMs(active, nowMs);
-      if ((aSt === "THINKING" || aSt === "EXECUTING") && aAge !== null && aAge >= 90000) {
+      if ((aSt === "THINKING" || aSt === "EXECUTING" || aSt === "RUNNING") && aAge !== null && aAge >= 90000) {
         return true;
       }
       if (aSt === "SUBAGENT" && aAge !== null && aAge >= (runningTotal === 0 ? 90000 : LIVE_FRESH_MS)) {
@@ -6816,7 +6951,9 @@
     elBody.dataset.state = state;
     elStateTagText.textContent = STATE_TAG_LABELS[state] || state;
     if (elStrikeBadge) {
-      elStrikeBadge.textContent = state === "SUBAGENT" ? "分遣接続 // UPLINK" : "戦闘配置 // STRIKE";
+      elStrikeBadge.textContent = state === "SUBAGENT"
+        ? "分遣接続 // UPLINK"
+        : (state === "RUNNING" ? "演算実行 // CODE-RUN" : "戦闘配置 // STRIKE");
     }
     const modeLabel = "状態: " + STATE_LABELS[state];
     if (elHudTopRight.textContent !== modeLabel) {
@@ -6829,7 +6966,7 @@
 
     const marqueePrefix = state === "SUBAGENT"
       ? "分遣部隊稼働 // UPLINK"
-      : "第二種戦闘配置 // STRIKE";
+      : (state === "RUNNING" ? "演算実行稼働 // CODE-RUN" : "第二種戦闘配置 // STRIKE");
     const marqueeLine = `${marqueePrefix} :: ${tool.toUpperCase()} :: ${task} ${tokens > 0 ? `[+${tokens} TOK]` : ""}`;
     elMarqueeTrack.children[0].textContent = marqueeLine;
     elMarqueeTrack.children[1].textContent = marqueeLine;
@@ -6849,6 +6986,8 @@
         } else if (state === "SUBAGENT" && prevState !== "SUBAGENT") {
           triggerShockwave(2);
         } else if (state === "EXECUTING" && prevState !== "EXECUTING") {
+          triggerShockwave(1);
+        } else if (state === "RUNNING" && prevState !== "RUNNING") {
           triggerShockwave(1);
         } else if (tokens > 0) {
           triggerShockwave(0);
@@ -6897,7 +7036,7 @@
       playCompleteChime();
     } else if (state === "SUBAGENT" && !silent) {
       playSubagentCue(prevState !== "SUBAGENT");
-    } else if (!silent && prevState !== state && (state === "THINKING" || state === "EXECUTING")) {
+    } else if (!silent && prevState !== state && (state === "THINKING" || state === "EXECUTING" || state === "RUNNING")) {
       playStateCue(state);
     }
 
@@ -6944,6 +7083,7 @@
     IDLE: "IDLE",
     THINKING: "THINK",
     EXECUTING: "EXEC",
+    RUNNING: "RUN",
     SUBAGENT: "SUB",
     COMPLETE: "DONE"
   };
@@ -7349,7 +7489,7 @@
       };
     } else {
       const st = String(fallbackState || store.state || "IDLE").toUpperCase();
-      const active = (st === "THINKING" || st === "EXECUTING" || st === "SUBAGENT");
+      const active = (st === "THINKING" || st === "EXECUTING" || st === "RUNNING" || st === "SUBAGENT");
       store.agents = {
         running_total: active ? 1 : 0,
         running_mains: active ? 1 : 0,
@@ -7357,7 +7497,7 @@
         pinned_subagents: 0,
         pending_spawns: 0,
         tier_counts: { CARBON: active ? 1 : 0, NEON: 0, HELIUM: 0, HYDROGEN: 0, FLASH: 0, OTHER: 0 },
-        units: active ? [{ id: "derived-main", kind: "MAIN", tier: "CARBON", tierIdx: 0, shortCode: st === "EXECUTING" ? "STRK" : "MAIN", state: st, tool: store.tool || "", pinned: true }] : []
+        units: active ? [{ id: "derived-main", kind: "MAIN", tier: "CARBON", tierIdx: 0, shortCode: st === "EXECUTING" ? "STRK" : (st === "RUNNING" ? "RUN" : "MAIN"), state: st, tool: store.tool || "", pinned: true }] : []
       };
     }
     const ag = store.agents;
@@ -7895,6 +8035,8 @@
       triggerDemoState("COMPLETE");
     } else if (key === "5") {
       triggerDemoState("SUBAGENT");
+    } else if (key === "6") {
+      triggerDemoState("RUNNING");
     } else if (key === "m") {
       toggleMute();
     } else if (key === "d" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -7933,22 +8075,23 @@
     lastHudRight: "",
     lastHudBotRight: "",
     lastCalloutText: "",
-    weights: { IDLE: 1, THINKING: 0, EXECUTING: 0, SUBAGENT: 0, COMPLETE: 0 }
+    weights: { IDLE: 1, THINKING: 0, EXECUTING: 0, RUNNING: 0, SUBAGENT: 0, COMPLETE: 0 }
   };
 
   // Pre-allocated RGB scratch buffer (zero per-frame allocations)
   const mixRgb = [0, 0, 0];
-  function blendStateRgb(pal, wIdle, wThink, wExec, wSub, wDone) {
+  function blendStateRgb(pal, wIdle, wThink, wExec, wSub, wDone, wRun = 0) {
     const sb = pal.sub || pal.think;
-    mixRgb[0] = Math.round(pal.idle[0] * wIdle + pal.think[0] * wThink + pal.exec[0] * wExec + sb[0] * wSub + pal.done[0] * wDone);
-    mixRgb[1] = Math.round(pal.idle[1] * wIdle + pal.think[1] * wThink + pal.exec[1] * wExec + sb[1] * wSub + pal.done[1] * wDone);
-    mixRgb[2] = Math.round(pal.idle[2] * wIdle + pal.think[2] * wThink + pal.exec[2] * wExec + sb[2] * wSub + pal.done[2] * wDone);
+    const rn = pal.run || pal.idle;
+    mixRgb[0] = Math.round(pal.idle[0] * wIdle + pal.think[0] * wThink + pal.exec[0] * wExec + rn[0] * wRun + sb[0] * wSub + pal.done[0] * wDone);
+    mixRgb[1] = Math.round(pal.idle[1] * wIdle + pal.think[1] * wThink + pal.exec[1] * wExec + rn[1] * wRun + sb[1] * wSub + pal.done[1] * wDone);
+    mixRgb[2] = Math.round(pal.idle[2] * wIdle + pal.think[2] * wThink + pal.exec[2] * wExec + rn[2] * wRun + sb[2] * wSub + pal.done[2] * wDone);
   }
 
   // Pre-baked 64x64 offscreen radial halation sprites + 32x32 tier ball sprites
   const GLOW_SIZE = 64;
   const BALL_SPRITE_SIZE = 32;
-  const glowSprites = { idle: null, think: null, exec: null, sub: null, done: null };
+  const glowSprites = { idle: null, think: null, exec: null, run: null, sub: null, done: null };
   const tierSprites = new Array(TIER_KEYS.length).fill(null);
 
   function makeRadialSprite(rgb, size = GLOW_SIZE, coreAlpha = 0.62) {
@@ -7971,6 +8114,7 @@
       glowSprites.idle = null;
       glowSprites.think = null;
       glowSprites.exec = null;
+      glowSprites.run = null;
       glowSprites.sub = null;
       glowSprites.done = null;
       for (let i = 0; i < TIER_KEYS.length; i++) tierSprites[i] = null;
@@ -7979,6 +8123,7 @@
     glowSprites.idle = makeRadialSprite(pal.idle);
     glowSprites.think = makeRadialSprite(pal.think);
     glowSprites.exec = makeRadialSprite(pal.exec);
+    glowSprites.run = makeRadialSprite(pal.run || pal.idle);
     glowSprites.sub = makeRadialSprite(pal.sub || pal.think);
     glowSprites.done = makeRadialSprite(pal.done);
     for (let i = 0; i < TIER_KEYS.length; i++) {
@@ -8101,7 +8246,7 @@
     return ((a * 73856093) ^ (b * 19349663)) & 255;
   }
 
-  function drawGrid(w, h, t, wIdle, wThink, wExec, wSub, wDone, reduced, pal) {
+  function drawGrid(w, h, t, wIdle, wThink, wExec, wSub, wDone, reduced, pal, wRun = 0) {
     const step = w < 420 ? 32 : 44;
     ctx.lineWidth = 1;
     const gr = pal.grid;
@@ -8132,9 +8277,9 @@
 
     // Calm ambient grid scanline
     const quietDim = store.quiet && wIdle > 0.5 ? 0.42 : 1.0;
-    const scanAlpha = (0.24 * wIdle + 0.14 * wThink + 0.18 * wExec + 0.16 * wSub + 0.2 * wDone) * quietDim;
-    const scanY = reduced ? h * 0.5 : ((t * (32 + wExec * 58 + wSub * 22)) % (h + 40)) - 20;
-    blendStateRgb(pal, wIdle, wThink, wExec, wSub, wDone);
+    const scanAlpha = (0.24 * wIdle + 0.14 * wThink + 0.18 * wExec + 0.19 * wRun + 0.16 * wSub + 0.2 * wDone) * quietDim;
+    const scanY = reduced ? h * 0.5 : ((t * (32 + wExec * 58 + wRun * 40 + wSub * 22)) % (h + 40)) - 20;
+    blendStateRgb(pal, wIdle, wThink, wExec, wSub, wDone, wRun);
     ctx.strokeStyle = `rgba(${mixRgb[0]},${mixRgb[1]},${mixRgb[2]},${scanAlpha.toFixed(3)})`;
     ctx.beginPath();
     ctx.moveTo(0, scanY);
@@ -8253,12 +8398,12 @@
     ctx.fillText(`${Math.round(fluxNorm * 100)}%`, rx + rw - 2, botY + 4);
   }
 
-  function drawNoiseContainmentRing(cx, cy, minDim, t, wIdle, wThink, wExec, wSub, wDone, reduced, pal) {
+  function drawNoiseContainmentRing(cx, cy, minDim, t, wIdle, wThink, wExec, wSub, wDone, reduced, pal, wRun = 0) {
     const ctxPressure = Math.max(0, Math.min(1, anim.ctxSmooth / CTX_LOCK));
     const constrict = 1.0 - 0.22 * ctxPressure; // 1.0 -> 0.78 as ctxSmooth -> 85K
     const baseR = minDim * 0.305 * constrict;
-    const wobbleAmp = reduced ? 0 : (1.2 + wThink * 2.2 + wExec * 3.8 + wSub * 2.0 + anim.fluxImpulse * 7.5);
-    blendStateRgb(pal, wIdle, wThink, wExec, wSub, wDone);
+    const wobbleAmp = reduced ? 0 : (1.2 + wThink * 2.2 + wExec * 3.8 + wRun * 2.6 + wSub * 2.0 + anim.fluxImpulse * 7.5);
+    blendStateRgb(pal, wIdle, wThink, wExec, wSub, wDone, wRun);
     const quietA = store.quiet && wIdle > 0.5 ? 0.22 : 0.44;
     ctx.strokeStyle = `rgba(${mixRgb[0]},${mixRgb[1]},${mixRgb[2]},${quietA.toFixed(3)})`;
     ctx.lineWidth = anim.fluxImpulse > 0.15 ? 1.4 : 1.0;
@@ -8423,6 +8568,59 @@
       ctx.lineTo(backX - perpX, backY - perpY);
     }
     ctx.stroke();
+  }
+
+  function drawRunningLayer(cx, cy, minDim, t, alpha, reduced, pal) {
+    if (alpha < 0.015) return;
+    const rn = pal.run || pal.idle;
+    const rOuter = minDim * 0.31;
+    const rInner = minDim * 0.245;
+
+    // Stepped dual-arc instruction ticks (0px sharp, zero shadowBlur, zero allocs)
+    const stepPhase = reduced ? 0 : (Math.floor(t * 6) * 0.2617993877991494);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = `rgba(${rn[0]},${rn[1]},${rn[2]},${(alpha * 0.84).toFixed(3)})`;
+    for (let i = 0; i < 8; i++) {
+      const a0 = stepPhase + i * 0.7853981633974483;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOuter, a0, a0 + 0.36);
+      ctx.stroke();
+    }
+
+    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = `rgba(${rn[0]},${rn[1]},${rn[2]},${(alpha * 0.62).toFixed(3)})`;
+    ctx.beginPath();
+    for (let i = 0; i < 24; i++) {
+      const a = -stepPhase * 0.5 + i * 0.2617993877991494;
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      const tick = (i % 3 === 0) ? 9 : 4;
+      ctx.moveTo(cx + cosA * (rInner - tick), cy + sinA * (rInner - tick));
+      ctx.lineTo(cx + cosA * rInner, cy + sinA * rInner);
+    }
+    ctx.stroke();
+
+    // Crisp 0px-sharp ">_" terminal execution prompt glyph inside core reticle
+    const gSz = Math.max(11, Math.min(28, minDim * 0.056));
+    const gx = cx - gSz * 0.12;
+    const gy = cy;
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = "butt";
+    ctx.lineJoin = "miter";
+    ctx.strokeStyle = `rgba(${rn[0]},${rn[1]},${rn[2]},${(alpha * 0.96).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(gx - gSz * 0.68, gy - gSz * 0.42);
+    ctx.lineTo(gx - gSz * 0.12, gy);
+    ctx.lineTo(gx - gSz * 0.68, gy + gSz * 0.42);
+    ctx.stroke();
+
+    const cursorOn = reduced ? true : (Math.floor(t * 2.4) & 1) === 0;
+    if (cursorOn) {
+      ctx.beginPath();
+      ctx.moveTo(gx + gSz * 0.06, gy + gSz * 0.42);
+      ctx.lineTo(gx + gSz * 0.86, gy + gSz * 0.42);
+      ctx.stroke();
+    }
   }
 
   function drawSubagentLayer(cx, cy, minDim, t, alpha, reduced, pal) {
@@ -8591,16 +8789,17 @@
     }
   }
 
-  function drawCoreReticle(cx, cy, minDim, t, wIdle, wThink, wExec, wSub, wDone, reduced, pal) {
+  function drawCoreReticle(cx, cy, minDim, t, wIdle, wThink, wExec, wSub, wDone, reduced, pal, wRun = 0) {
     const breath = reduced ? 0 : Math.sin(t * 1.35) * 4;
     const baseR = minDim * 0.21 + breath * wIdle;
     const quietAlpha = store.quiet && wIdle > 0.5 ? 0.62 : 1.0;
 
     // Pre-baked halation bloom behind focal core (skipped when halation off)
     const activeSprite = store.state === "EXECUTING" ? glowSprites.exec
+      : (store.state === "RUNNING" ? (glowSprites.run || glowSprites.idle)
       : (store.state === "SUBAGENT" ? glowSprites.sub
       : (store.state === "THINKING" ? glowSprites.think
-      : (store.state === "COMPLETE" ? glowSprites.done : glowSprites.idle)));
+      : (store.state === "COMPLETE" ? glowSprites.done : glowSprites.idle))));
     if (activeSprite) {
       const sz = minDim * (0.58 + anim.fluxImpulse * 0.14);
       ctx.globalAlpha = (store.quiet && wIdle > 0.5 ? 0.24 : 0.48) + anim.fluxImpulse * 0.18;
@@ -8608,7 +8807,7 @@
       ctx.globalAlpha = 1;
     }
 
-    blendStateRgb(pal, wIdle, wThink, wExec, wSub, wDone);
+    blendStateRgb(pal, wIdle, wThink, wExec, wSub, wDone, wRun);
     const rr = mixRgb[0], gg = mixRgb[1], bb = mixRgb[2];
 
     ctx.lineWidth = 1.25;
@@ -8647,17 +8846,17 @@
     }
   }
 
-  function drawTargetCallout(w, cx, cy, minDim, wIdle, wThink, wExec, wSub, wDone, pal) {
+  function drawTargetCallout(w, cx, cy, minDim, wIdle, wThink, wExec, wSub, wDone, pal, wRun = 0) {
     if (w < 220 || store.state === "IDLE") {
       anim.lastCalloutText = "";
       return;
     }
-    const vis = Math.max(wThink, wExec, wSub, wDone);
+    const vis = Math.max(wThink, wExec, wRun, wSub, wDone);
     if (vis < 0.15) {
       anim.lastCalloutText = "";
       return;
     }
-    blendStateRgb(pal, wIdle, wThink, wExec, wSub, wDone);
+    blendStateRgb(pal, wIdle, wThink, wExec, wSub, wDone, wRun);
     const rr = mixRgb[0], gg = mixRgb[1], bb = mixRgb[2];
 
     const startR = minDim * 0.215;
@@ -8796,27 +8995,27 @@
     ctx.fillText("GM-05", lx + 3, ly + 2);
   }
 
-  function drawWaveform(w, h, t, wIdle, wThink, wExec, wSub, wDone, reduced, pal) {
+  function drawWaveform(w, h, t, wIdle, wThink, wExec, wSub, wDone, reduced, pal, wRun = 0) {
     const baseY = h - Math.max(28, h * 0.105);
     const padX = w >= 500 ? 108 : (w >= 380 ? 44 : Math.max(16, w * 0.06));
     const span = Math.max(40, w - padX * 2);
-    const ampBase = Math.max(5, h * 0.022) * (1 + 0.7 * wThink + 1.35 * wExec + 0.85 * wSub + 0.25 * wDone);
+    const ampBase = Math.max(5, h * 0.022) * (1 + 0.7 * wThink + 1.35 * wExec + 1.05 * wRun + 0.85 * wSub + 0.25 * wDone);
     const amp = ampBase * (1 + anim.fluxImpulse * 0.9);
-    const freq = 0.12 + 0.07 * wThink + 0.14 * wExec + 0.09 * wSub;
-    const speed = reduced ? 0 : (1.5 + 2.2 * wThink + 4.8 * wExec + 2.6 * wSub);
+    const freq = 0.12 + 0.07 * wThink + 0.14 * wExec + 0.11 * wRun + 0.09 * wSub;
+    const speed = reduced ? 0 : (1.5 + 2.2 * wThink + 4.8 * wExec + 3.4 * wRun + 2.6 * wSub);
 
     for (let i = 0; i < WAVE_SAMPLES; i++) {
       const u = i / (WAVE_SAMPLES - 1);
       const env = Math.sin(u * Math.PI);
       const s1 = Math.sin(i * freq + t * speed);
-      const s2 = Math.sin(i * freq * 2.2 - t * speed * 1.4) * 0.42 * (wThink + wExec + wSub);
-      const s3 = Math.cos(i * freq * 3.8 + t * speed * 2.1) * 0.26 * wExec;
+      const s2 = Math.sin(i * freq * 2.2 - t * speed * 1.4) * 0.42 * (wThink + wExec + wRun + wSub);
+      const s3 = Math.cos(i * freq * 3.8 + t * speed * 2.1) * 0.26 * (wExec + wRun * 0.6);
       const offset = Math.abs(s1 + s2 + s3) * amp * env;
       waveTop[i] = baseY - offset;
       waveBot[i] = baseY + offset * 0.72;
     }
 
-    blendStateRgb(pal, wIdle, wThink, wExec, wSub, wDone);
+    blendStateRgb(pal, wIdle, wThink, wExec, wSub, wDone, wRun);
     const gr = pal.grid;
     const guideA = Math.min(0.24, pal.baseAlpha);
     ctx.lineWidth = 1;
@@ -8886,6 +9085,7 @@
     const wIdle = anim.weights.IDLE;
     const wThink = anim.weights.THINKING;
     const wExec = anim.weights.EXECUTING;
+    const wRun = anim.weights.RUNNING;
     const wSub = anim.weights.SUBAGENT;
     const wDone = anim.weights.COMPLETE;
 
@@ -8949,17 +9149,18 @@
     const hexVis = Math.max(wThink, store.quiet ? 0.22 : 0.30);
     const droneVis = Math.max(wSub, liveUnits ? 0.86 : 0.38);
 
-    drawGrid(w, h, anim.t, wIdle, wThink, wExec, wSub, wDone, reduced, pal);
+    drawGrid(w, h, anim.t, wIdle, wThink, wExec, wSub, wDone, reduced, pal, wRun);
     drawVernierTapes(w, h, pal);
-    drawNoiseContainmentRing(cx, cy, minDim, anim.t, wIdle, wThink, wExec, wSub, wDone, reduced, pal);
+    drawNoiseContainmentRing(cx, cy, minDim, anim.t, wIdle, wThink, wExec, wSub, wDone, reduced, pal, wRun);
     drawThinkingLayer(w, h, cx, cy, minDim, anim.t, hexVis, reduced, pal);
-    drawCoreReticle(cx, cy, minDim, anim.t, wIdle, wThink, wExec, wSub, wDone, reduced, pal);
+    drawCoreReticle(cx, cy, minDim, anim.t, wIdle, wThink, wExec, wSub, wDone, reduced, pal, wRun);
     drawExecutingLayer(cx, cy, minDim, anim.t, wExec, reduced, pal);
+    drawRunningLayer(cx, cy, minDim, anim.t, wRun, reduced, pal);
     drawSubagentLayer(cx, cy, minDim, anim.t, droneVis, reduced, pal);
     drawCompleteLayer(cx, cy, minDim, wDone, pal);
-    drawTargetCallout(w, cx, cy, minDim, wIdle, wThink, wExec, wSub, wDone, pal);
+    drawTargetCallout(w, cx, cy, minDim, wIdle, wThink, wExec, wSub, wDone, pal, wRun);
     drawCornerSubScopes(w, h, anim.t, wThink, wExec, wSub, wDone, reduced, pal);
-    drawWaveform(w, h, anim.t, wIdle, wThink, wExec, wSub, wDone, reduced, pal);
+    drawWaveform(w, h, anim.t, wIdle, wThink, wExec, wSub, wDone, reduced, pal, wRun);
     drawFeederNozzle(w, h, anim.t, reduced, pal);
   }
 
@@ -9019,6 +9220,7 @@
     THINKING:  { hz: 285, label: "285HZ · QUANTUM",       m: 3, n: 5,  parity:  1, drive: 0.42 },
     EXEC_A:    { hz: 432, label: "432HZ · NATURAL",       m: 4, n: 7,  parity:  1, drive: 0.72 },
     EXEC_B:    { hz: 528, label: "528HZ · MIRACLE",       m: 5, n: 7,  parity: -1, drive: 0.76 },
+    RUNNING:   { hz: 396, label: "396HZ · CODE-RUN",      m: 4, n: 6,  parity:  1, drive: 0.64 },
     SUB_MID:   { hz: 728, label: "728HZ · MID-FIELD",     m: 6, n: 7,  parity:  1, drive: 0.88 },
     SUB_CROWN: { hz: 963, label: "963HZ · CROWN",         m: 7, n: 11, parity: -1, drive: 0.94 },
     COMPLETE:  { hz: 528, label: "528HZ · HARMONIC LOCK", m: 5, n: 7,  parity: -1, drive: 0.00 }
@@ -9159,7 +9361,7 @@
     const total = ag ? Math.max(0, Number(ag.running_total) || 0) : 0;
     if (total <= 0 && (st === "COMPLETE" || st === "IDLE")) {
       cymatics.runEndedSinceLatch = true;
-    } else if (cymatics.runEndedSinceLatch && (st === "THINKING" || st === "EXECUTING" || st === "SUBAGENT")) {
+    } else if (cymatics.runEndedSinceLatch && (st === "THINKING" || st === "EXECUTING" || st === "RUNNING" || st === "SUBAGENT")) {
       clearLatchedGrainMix();
       syncGrainTiers();
     }
@@ -9363,6 +9565,7 @@
       cymatics.execToggle ^= 1;
       return cymatics.execToggle ? CHLADNI_MODES.EXEC_A : CHLADNI_MODES.EXEC_B;
     }
+    if (state === "RUNNING") return CHLADNI_MODES.RUNNING;
     if (state === "SUBAGENT") {
       return runningTotal >= 4 ? CHLADNI_MODES.SUB_CROWN : CHLADNI_MODES.SUB_MID;
     }

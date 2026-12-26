@@ -58,11 +58,18 @@ from security import (  # noqa: E402
     redact_payload,
 )
 from alerts import AlertDispatcher  # noqa: E402
+from hook_bridge import (  # noqa: E402
+    BG_TASK_TTL_S,
+    CODE_EXEC_TOOLS,
+    _is_code_exec_tool,
+    _latest_bg_code_meta,
+    _scan_bg_code_tasks,
+)
 import model_catalog  # noqa: E402
 from token_lab_engine import MODEL_CATALOG, TokenLabEngine  # noqa: E402
 import updater  # noqa: E402
 
-VALID_STATES = frozenset({"IDLE", "THINKING", "EXECUTING", "SUBAGENT", "COMPLETE"})
+VALID_STATES = ("IDLE", "THINKING", "EXECUTING", "RUNNING", "SUBAGENT", "COMPLETE")
 VALID_MODEL_TIERS = model_catalog.FAMILY_IDS
 MAX_PUSH_BODY_BYTES = 16 * 1024 * 1024
 ALLOWED_TOY_MIME = {
@@ -409,14 +416,19 @@ def _extract_last_tool_name(tool_calls: Any) -> str:
     return ""
 
 
-def _inspect_local_transcript_details(tp_str: str) -> dict[str, Any]:
-    """Inspect a main transcript head/tail for subagent markers, tokens, model, and tool."""
-    empty = {
+def _inspect_local_transcript_details(
+    tp_str: str, now_s: float | None = None
+) -> dict[str, Any]:
+    """Inspect a main transcript head/tail for subagent markers, tokens, model, tool, and bg code tasks."""
+    empty: dict[str, Any] = {
         "is_subagent": False,
         "first_prompt": "",
         "context_tokens": 0,
         "latest_model": "",
         "latest_tool": "",
+        "active_bg_code_tasks": {},
+        "bg_code_tool": "",
+        "bg_code_summary": "",
     }
     try:
         with open(tp_str, "rb") as fh:
@@ -481,12 +493,17 @@ def _inspect_local_transcript_details(tp_str: str) -> dict[str, Any]:
                 if isinstance(raw_model, str) and raw_model.strip():
                     latest_model = raw_model.strip()[:64]
                 latest_tool = _extract_last_tool_name(entry.get("tool_calls"))
+        active_bg = _scan_bg_code_tasks(tail_text, now_s=now_s)
+        bg_tool, bg_summary = _latest_bg_code_meta(active_bg)
         return {
             "is_subagent": False,
             "first_prompt": first_prompt,
             "context_tokens": max(0, latest_ctx),
             "latest_model": latest_model,
             "latest_tool": latest_tool,
+            "active_bg_code_tasks": active_bg,
+            "bg_code_tool": bg_tool,
+            "bg_code_summary": bg_summary,
         }
     except (OSError, json.JSONDecodeError, ValueError):
         return empty
@@ -532,7 +549,12 @@ def _inspect_subagent_transcript(tp_str: str) -> tuple[str, str, str]:
                 latest_model = raw_model.strip()[:64]
             tool_name = _extract_last_tool_name(entry.get("tool_calls"))
             latest_tool = tool_name
-            inferred_state = "EXECUTING" if tool_name else "THINKING"
+            if tool_name and _is_code_exec_tool(tool_name):
+                inferred_state = "RUNNING"
+            elif tool_name:
+                inferred_state = "EXECUTING"
+            else:
+                inferred_state = "THINKING"
     except (OSError, ValueError):
         pass
     return latest_model, latest_tool, inferred_state
@@ -641,9 +663,15 @@ def discover_local_chats(limit: int = DISCOVERY_LIMIT) -> list[dict[str, Any]]:
         meta,
         db_running,
     ) in candidates:
-        details = _inspect_local_transcript_details(tp_str)
+        details = _inspect_local_transcript_details(tp_str, now_s=now_wall_s)
         if details["is_subagent"]:
             continue
+        active_bg = details.get("active_bg_code_tasks") or {}
+        eff_db_running = bool(db_running) or bool(active_bg)
+        eff_activity_s = latest_activity_s
+        if active_bg:
+            bg_max_ts = max(float(v.get("ts") or 0.0) for v in active_bg.values())
+            eff_activity_s = max(eff_activity_s, bg_max_ts)
         ctx_tokens = int(details["context_tokens"])
         title = titles.get(conv_id) or str(details["first_prompt"]) or conv_id[:8]
         quota_pct = round(
@@ -657,15 +685,18 @@ def discover_local_chats(limit: int = DISCOVERY_LIMIT) -> list[dict[str, Any]]:
             {
                 "id": conv_id[:120],
                 "title": title[:140],
-                "updated_ts": int((latest_activity_s if db_running else mtime) * 1000),
+                "updated_ts": int((eff_activity_s if eff_db_running else mtime) * 1000),
                 "context_tokens": ctx_tokens,
                 "quota_pct": quota_pct,
-                "db_running": db_running,
+                "db_running": eff_db_running,
                 "db_status": str(meta["status"]) if meta else "",
                 "db_nfi": bool(meta["not_fully_idle"]) if meta else False,
                 "model": str(details["latest_model"]),
                 "last_tool": str(details["latest_tool"]),
                 "active_subagents": child_subs,
+                "active_bg_code_tasks": active_bg,
+                "bg_code_tool": str(details.get("bg_code_tool") or ""),
+                "bg_code_summary": str(details.get("bg_code_summary") or ""),
             }
         )
         if len(results) >= limit:
@@ -900,6 +931,7 @@ class EventHub:
                 changed = True
 
             active_subs = item.get("active_subagents") or []
+            active_bg = item.get("active_bg_code_tasks") or {}
             if item.get("db_running") is True:
                 if chat.get("db_running") is not True:
                     chat["db_running"] = True
@@ -913,27 +945,43 @@ class EventHub:
                     and last_hook_ts > 0
                     and (now_ms - last_hook_ts) < (self._complete_hold_s * 1000.0)
                     and not active_subs
+                    and not active_bg
                     and db_status != "CASCADE_RUN_STATUS_RUNNING"
                 )
                 if not in_complete_hold:
                     cur_state = str(chat.get("state") or "")
                     target_state = cur_state
-                    if active_subs or (db_status != "CASCADE_RUN_STATUS_RUNNING" and db_nfi):
+                    if active_bg:
+                        target_state = "RUNNING"
+                    elif active_subs or (db_status != "CASCADE_RUN_STATUS_RUNNING" and db_nfi):
                         if cur_state in ("", "IDLE", "COMPLETE"):
                             target_state = "SUBAGENT"
                         elif (
-                            cur_state in ("THINKING", "EXECUTING")
+                            cur_state in ("THINKING", "EXECUTING", "RUNNING")
                             and active_subs
                             and db_status != "CASCADE_RUN_STATUS_RUNNING"
                         ):
                             target_state = "SUBAGENT"
                     elif cur_state in ("", "IDLE", "COMPLETE"):
-                        target_state = "EXECUTING" if item.get("last_tool") else "THINKING"
+                        last_tool = str(item.get("last_tool") or "")
+                        if last_tool and _is_code_exec_tool(last_tool):
+                            target_state = "RUNNING"
+                        elif last_tool:
+                            target_state = "EXECUTING"
+                        else:
+                            target_state = "THINKING"
                     if target_state != cur_state:
                         chat["state"] = target_state
                         changed = True
-                    if (
-                        target_state == "EXECUTING"
+                    if target_state == "RUNNING" and active_bg:
+                        bg_tool = str(item.get("bg_code_tool") or "run_command")
+                        bg_summary = str(item.get("bg_code_summary") or "Background command running")
+                        if chat.get("tool") in ("", "standby", "turn_complete") or cur_state != "RUNNING":
+                            chat["tool"] = bg_tool
+                            chat["task"] = bg_summary
+                            changed = True
+                    elif (
+                        target_state in ("EXECUTING", "RUNNING")
                         and item.get("last_tool")
                         and chat.get("tool") in ("", "standby")
                     ):
@@ -944,7 +992,7 @@ class EventHub:
                     chat["db_running"] = False
                     changed = True
                     if (
-                        chat.get("state") in ("THINKING", "EXECUTING", "SUBAGENT")
+                        chat.get("state") in ("THINKING", "EXECUTING", "RUNNING", "SUBAGENT")
                         and (now_ms - int(chat.get("last_hook_ts", 0))) > 5_000
                     ):
                         chat["state"] = "IDLE"
@@ -1132,7 +1180,7 @@ class EventHub:
         age_s = round(max(0.0, time.monotonic() - self._last_event_mono), 2)
         cur_state = self._current["state"]
         stalled = bool(
-            (cur_state in ("THINKING", "EXECUTING") and age_s >= 90.0)
+            (cur_state in ("THINKING", "EXECUTING", "RUNNING") and age_s >= 90.0)
             or (
                 cur_state == "SUBAGENT"
                 and age_s >= SUBAGENT_TTL_S
@@ -1145,7 +1193,7 @@ class EventHub:
         self, now_s: float, now_ms: int
     ) -> bool:
         cur_state = str(self._current.get("state") or "")
-        if cur_state not in ("THINKING", "EXECUTING", "SUBAGENT"):
+        if cur_state not in ("THINKING", "EXECUTING", "RUNNING", "SUBAGENT"):
             return False
         if self._subagents:
             return False
@@ -1175,7 +1223,7 @@ class EventHub:
                 chat = self._chats[cid]
                 if (
                     chat.get("db_running") is not True
-                    and str(chat.get("state") or "") in ("THINKING", "EXECUTING", "SUBAGENT")
+                    and str(chat.get("state") or "") in ("THINKING", "EXECUTING", "RUNNING", "SUBAGENT")
                 ):
                     chat["state"] = "IDLE"
         return True
@@ -1219,7 +1267,7 @@ class EventHub:
 
     def _is_main_running_locked(self, chat: dict[str, Any], now_ms: int) -> bool:
         state = str(chat.get("state") or "")
-        if state not in ("THINKING", "EXECUTING", "SUBAGENT"):
+        if state not in ("THINKING", "EXECUTING", "RUNNING", "SUBAGENT"):
             return False
         if chat.get("db_running") is True:
             return True
@@ -1671,7 +1719,7 @@ class EventHub:
                     self._last_chats_emit_at = now_s
                     sub_subscribers = list(self._subscribers)
                     sub_result = child_event
-                elif state in ("THINKING", "EXECUTING", "SUBAGENT") or hook_event in (
+                elif state in ("THINKING", "EXECUTING", "RUNNING", "SUBAGENT") or hook_event in (
                     "SessionStart",
                     "PreInvocation",
                     "PreToolUse",
@@ -1708,7 +1756,7 @@ class EventHub:
                         or inherited_label
                         or (f"Subagent {conversation_id[:6]}" if conversation_id else "Subagent")
                     )
-                    child_state = "EXECUTING" if state == "EXECUTING" else "THINKING"
+                    child_state = state if state in ("EXECUTING", "RUNNING") else "THINKING"
                     child_structural = False
                     if conversation_id:
                         new_sub = {
@@ -1896,7 +1944,7 @@ class EventHub:
                     pstate["turn_delegated"] = False
                     if had_subs:
                         structural_chats_change = True
-                if hook_event == "Stop" or state == "COMPLETE":
+                if (hook_event == "Stop" and state != "RUNNING") or state == "COMPLETE":
                     has_live = (
                         (len(pstate["active_children"]) > 0 or int(pstate["pending_spawns"]) > 0)
                         and (now_s - float(pstate["last_sub_ts"])) < 90.0

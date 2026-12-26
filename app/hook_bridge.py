@@ -10,6 +10,7 @@ Stdlib-only; never raises or writes tracebacks to stdout.
 from __future__ import annotations
 
 import contextlib
+import datetime
 import errno
 try:
     import fcntl as _fcntl
@@ -152,16 +153,19 @@ def _tail_has_forked_swarm(tail: str) -> bool:
     return False
 
 
-def _inspect_transcript(transcript_path: str) -> tuple[bool, int | None]:
-    """Fast head+tail peek returning (is_subagent, latest_context_tokens)."""
+def _inspect_transcript_full(
+    transcript_path: str, now_s: float | None = None
+) -> tuple[bool, int | None, dict[str, dict[str, Any]] | None]:
+    """Fast head+tail peek returning (is_subagent, latest_context_tokens, active_bg_code_tasks)."""
     if not transcript_path:
-        return False, None
+        return False, None, None
     tp = pathlib.Path(transcript_path)
     if not tp.is_file():
-        return False, None
+        return False, None, None
 
     is_subagent = False
     latest_ctx: int | None = None
+    active_bg: dict[str, dict[str, Any]] | None = None
     try:
         with tp.open("rb") as fh:
             head = fh.read(HEAD_READ_BYTES).decode("utf-8", errors="replace")
@@ -210,8 +214,15 @@ def _inspect_transcript(transcript_path: str) -> tuple[bool, int | None]:
                     total = int(in_tok) + int(cache_tok)
                     if total > 0:
                         latest_ctx = total
+        active_bg = _scan_bg_code_tasks(tail_text, now_s=now_s)
     except (OSError, json.JSONDecodeError, ValueError):
-        return is_subagent, latest_ctx
+        return is_subagent, latest_ctx, active_bg
+    return is_subagent, latest_ctx, active_bg
+
+
+def _inspect_transcript(transcript_path: str) -> tuple[bool, int | None]:
+    """Fast head+tail peek returning (is_subagent, latest_context_tokens)."""
+    is_subagent, latest_ctx, _ = _inspect_transcript_full(transcript_path)
     return is_subagent, latest_ctx
 
 
@@ -227,9 +238,264 @@ def _atomic_write_json(path: pathlib.Path, data: Any) -> None:
             os.unlink(tmp_name)
 
 
+BG_TASK_TTL_S = 150.0
+CODE_EXEC_TOOLS = frozenset(
+    {
+        "run_command",
+        "run_workflow",
+        "bash",
+        "shell",
+        "run_shell_command",
+        "exec_command",
+        "execute_command",
+        "write_stdin",
+        "container.exec",
+    }
+)
+_BG_TASK_START_RE = re.compile(
+    r"Tool is running as a background task with task id:\s*([^\s\"'<>]+)"
+)
+_BG_TASK_DESC_RE = re.compile(r"Task Description:\s*([^\n\r]+)")
+_BG_TASK_DONE_RE = re.compile(
+    r"Task id\s+\"([^\s\"']+)\"\s+(?:finished|failed|completed|was killed|terminated|canceled|cancelled)",
+    re.IGNORECASE,
+)
+_BG_TASK_SENDER_RE = re.compile(r"sender=([^\s\"'<>]+/task-\d+)")
+_BG_TASK_FINISH_HINT_RE = re.compile(
+    r"\b(?:finished|exited|completed|failed|killed|terminated|canceled|cancelled)\b",
+    re.IGNORECASE,
+)
 _DELEGATION_TOOLS = frozenset({"invoke_subagent", "run_workflow"})
 _DELEGATION_SETUP_TOOLS = frozenset({"schedule", "update_focus", "update_steps"})
 _PLAN_HANDOFF_TOOLS = frozenset({"exit_plan_mode", "enter_plan_mode"})
+
+
+def _parse_iso_ts_s(raw_ts: Any) -> float:
+    if not isinstance(raw_ts, str):
+        return 0.0
+    s = raw_ts.strip()
+    if not s:
+        return 0.0
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(s)
+    except ValueError:
+        return 0.0
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.timestamp()
+
+
+def _unquote_arg_value(val: Any) -> Any:
+    if isinstance(val, str):
+        s = val.strip()
+        if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+            with contextlib.suppress(json.JSONDecodeError, ValueError):
+                return json.loads(s)
+        return s
+    return val
+
+
+def _normalize_tool_args(args: Any) -> dict[str, Any]:
+    parsed = _parse_tool_args(args)
+    if not parsed:
+        return {}
+    return {str(k): _unquote_arg_value(v) for k, v in parsed.items()}
+
+
+def _is_code_exec_tool(tool_name: str, args: dict[str, Any] | None = None) -> bool:
+    norm = str(tool_name or "").strip().lower()
+    if norm in CODE_EXEC_TOOLS:
+        return True
+    if norm == "manage_task" and isinstance(args, dict):
+        action = str(args.get("Action") or args.get("action") or "").strip().lower()
+        return action == "send_input"
+    return False
+
+
+def _format_code_exec_task(tool_name: str, args: dict[str, Any]) -> str:
+    for key in ("toolSummary", "summary"):
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            return _clean_single_line(val, 140)
+    for key in ("CommandLine", "command", "chars", "input"):
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            return _clean_single_line(val, 140)
+    return _clean_single_line(tool_name, 140)
+
+
+def _remove_bg_task_id(active_bg: dict[str, dict[str, Any]], task_id: str) -> None:
+    tid = str(task_id or "").strip()
+    if not tid:
+        return
+    if tid in active_bg:
+        del active_bg[tid]
+        return
+    suffix = tid if tid.startswith("/") else f"/{tid}"
+    for key in list(active_bg.keys()):
+        if key.endswith(suffix):
+            del active_bg[key]
+
+
+def _scan_bg_code_tasks(
+    tail_text: str, now_s: float | None = None
+) -> dict[str, dict[str, Any]]:
+    """Scan JSONL transcript tail for active background CODE_EXEC_TOOLS tasks.
+
+    Excludes non-code background tasks such as `schedule` timers by matching each
+    GENERIC status=RUNNING task line to its originating PLANNER_RESPONSE tool call.
+    """
+    eff_now = float(now_s if now_s is not None else time.time())
+    active_bg: dict[str, dict[str, Any]] = {}
+    last_planner_step: int | None = None
+    last_planner_calls: list[tuple[str, dict[str, Any], str]] = []
+    planner_call_cursor = 0
+
+    for raw_line in tail_text.splitlines():
+        s = raw_line.strip()
+        if not s:
+            continue
+        try:
+            entry = json.loads(s)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+
+        etype = str(entry.get("type") or "")
+        content = entry.get("content") if isinstance(entry.get("content"), str) else ""
+        entry_ts_s = _parse_iso_ts_s(entry.get("created_at"))
+        step_idx_raw = entry.get("step_index")
+        step_idx = (
+            int(step_idx_raw)
+            if isinstance(step_idx_raw, int) and not isinstance(step_idx_raw, bool)
+            else None
+        )
+
+        if etype == "PLANNER_RESPONSE":
+            last_planner_step = step_idx
+            last_planner_calls = []
+            planner_call_cursor = 0
+            raw_calls = entry.get("tool_calls")
+            if isinstance(raw_calls, list):
+                for tc in raw_calls:
+                    if not isinstance(tc, dict):
+                        continue
+                    tc_name = str(tc.get("name") or "").strip()
+                    if not tc_name and isinstance(tc.get("function"), dict):
+                        tc_name = str(tc["function"].get("name") or "").strip()
+                    tc_args_raw = tc.get("args")
+                    if tc_args_raw is None:
+                        tc_args_raw = tc.get("arguments")
+                    if tc_args_raw is None and isinstance(tc.get("function"), dict):
+                        tc_args_raw = tc["function"].get("arguments")
+                    tc_args = _normalize_tool_args(tc_args_raw)
+                    tc_norm = tc_name.lower()
+                    if tc_norm == "manage_task":
+                        action = str(tc_args.get("Action") or tc_args.get("action") or "").strip().lower()
+                        if action == "kill":
+                            kill_tid = str(tc_args.get("TaskId") or tc_args.get("task_id") or "").strip()
+                            _remove_bg_task_id(active_bg, kill_tid)
+                    tc_summary = _format_code_exec_task(tc_name, tc_args) if _is_code_exec_tool(tc_norm, tc_args) else ""
+                    last_planner_calls.append((tc_norm, tc_args, tc_summary))
+        elif etype == "GENERIC":
+            status = str(entry.get("status") or "").strip().upper()
+            orig_call: tuple[str, dict[str, Any], str] | None = None
+            if last_planner_calls:
+                if step_idx is not None and last_planner_step is not None:
+                    offset = step_idx - last_planner_step - 1
+                    if 0 <= offset < len(last_planner_calls):
+                        orig_call = last_planner_calls[offset]
+                elif 0 <= planner_call_cursor < len(last_planner_calls):
+                    orig_call = last_planner_calls[planner_call_cursor]
+            planner_call_cursor += 1
+
+            if status == "RUNNING" and content:
+                m_start = _BG_TASK_START_RE.search(content)
+                if m_start:
+                    task_id = m_start.group(1).strip()
+                    if orig_call is not None and _is_code_exec_tool(orig_call[0], orig_call[1]):
+                        summary = orig_call[2]
+                        if not summary or summary.lower() == orig_call[0]:
+                            m_desc = _BG_TASK_DESC_RE.search(content)
+                            if m_desc:
+                                summary = _clean_single_line(m_desc.group(1), 140)
+                        active_bg[task_id] = {
+                            "tool": orig_call[0][:120],
+                            "summary": (summary or orig_call[0])[:280],
+                            "ts": entry_ts_s if entry_ts_s > 0 else eff_now,
+                        }
+            elif content and active_bg:
+                low = content.lower()
+                if "still running" not in low and (
+                    "command exited with code" in low
+                    or "killed task" in low
+                    or "finished with result" in low
+                    or "terminated" in low
+                ):
+                    for tid in list(active_bg.keys()):
+                        short_tid = tid.rsplit("/", 1)[-1]
+                        if tid in content or short_tid in content:
+                            del active_bg[tid]
+        elif etype == "SYSTEM_MESSAGE" and content and active_bg:
+            for tid in _BG_TASK_DONE_RE.findall(content):
+                _remove_bg_task_id(active_bg, tid)
+            low = content.lower()
+            is_still_running_only = (
+                "still running" in low and not _BG_TASK_FINISH_HINT_RE.search(content)
+            )
+            if not is_still_running_only:
+                for tid in _BG_TASK_SENDER_RE.findall(content):
+                    _remove_bg_task_id(active_bg, tid)
+
+    # Prune stale background tasks matching turn_delegated stale-latch TTL.
+    fresh: dict[str, dict[str, Any]] = {}
+    for tid, meta in active_bg.items():
+        ts_val = float(meta.get("ts") or 0.0)
+        if ts_val > 0.0 and (eff_now - ts_val) > BG_TASK_TTL_S:
+            continue
+        fresh[tid] = meta
+    if len(fresh) > 16:
+        ordered = sorted(fresh.items(), key=lambda kv: float(kv[1].get("ts") or 0.0))
+        fresh = dict(ordered[-16:])
+    return fresh
+
+
+def _sanitize_bg_code_tasks(
+    raw: Any, now_s: float | None = None
+) -> dict[str, dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return {}
+    eff_now = float(now_s if now_s is not None else time.time())
+    clean: dict[str, dict[str, Any]] = {}
+    for tid, meta in raw.items():
+        if not isinstance(tid, str) or not tid.strip() or not isinstance(meta, dict):
+            continue
+        ts_raw = meta.get("ts", 0.0)
+        ts_val = float(ts_raw) if _is_valid_number(ts_raw) and ts_raw >= 0 else 0.0
+        if ts_val > 0.0 and (eff_now - ts_val) > BG_TASK_TTL_S:
+            continue
+        tool = str(meta.get("tool") or "run_command")[:120]
+        summary = str(meta.get("summary") or "")[:280]
+        clean[tid.strip()[:160]] = {"tool": tool, "summary": summary, "ts": ts_val}
+    if len(clean) > 16:
+        ordered = sorted(clean.items(), key=lambda kv: float(kv[1].get("ts") or 0.0))
+        clean = dict(ordered[-16:])
+    return clean
+
+
+def _latest_bg_code_meta(
+    active_bg: dict[str, dict[str, Any]]
+) -> tuple[str, str]:
+    if not active_bg:
+        return "", ""
+    _, latest = max(active_bg.items(), key=lambda kv: float(kv[1].get("ts") or 0.0))
+    return (
+        str(latest.get("tool") or "run_command")[:120],
+        str(latest.get("summary") or "Background command running")[:280],
+    )
 
 
 def _lookup_db_meta(conv_id: str, transcript_path: str = "") -> tuple[str, str, int]:
@@ -351,6 +617,14 @@ def _sanitize_token_store(loaded: Any) -> tuple[dict[str, dict[str, Any]], bool]
                 entry: dict[str, Any] = {"last_tokens": int(last_tok), "ts": int(ts)}
                 if isinstance(v.get("turn_delegated"), bool):
                     entry["turn_delegated"] = v["turn_delegated"]
+                if isinstance(v.get("turn_running_code"), bool):
+                    entry["turn_running_code"] = v["turn_running_code"]
+                if isinstance(v.get("active_bg_code_tasks"), dict):
+                    entry["active_bg_code_tasks"] = _sanitize_bg_code_tasks(v["active_bg_code_tasks"])
+                if isinstance(v.get("last_code_tool"), str):
+                    entry["last_code_tool"] = v["last_code_tool"][:120]
+                if isinstance(v.get("last_code_task"), str):
+                    entry["last_code_task"] = v["last_code_task"][:280]
                 if isinstance(v.get("turn_plan_handoff"), bool):
                     entry["turn_plan_handoff"] = v["turn_plan_handoff"]
                 if isinstance(v.get("last_subagent_tool"), str):
@@ -433,21 +707,9 @@ def _read_turn_latch(conv_id: str) -> dict[str, Any]:
         loaded = json.loads(HOOK_TOKENS_PATH.read_text(encoding="utf-8"))
         store, _ = _sanitize_token_store(loaded)
         entry = store.get(key) or {}
-        return {
-            "turn_delegated": bool(entry.get("turn_delegated", False)),
-            "turn_plan_handoff": bool(entry.get("turn_plan_handoff", False)),
-            "last_subagent_tool": str(entry.get("last_subagent_tool") or "")[:120],
-            "last_subagent_task": str(entry.get("last_subagent_task") or "")[:280],
-            "model_name": str(entry.get("model_name") or "")[:64],
-        }
+        return _extract_latch(entry)
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
-        return {
-            "turn_delegated": False,
-            "turn_plan_handoff": False,
-            "last_subagent_tool": "",
-            "last_subagent_task": "",
-            "model_name": "",
-        }
+        return _extract_latch({})
 
 
 @contextlib.contextmanager
@@ -507,8 +769,22 @@ def _file_lock(fh: Any, timeout_s: float = 0.025):
 
 
 def _extract_latch(entry: dict[str, Any]) -> dict[str, Any]:
+    bg_tasks = _sanitize_bg_code_tasks(entry.get("active_bg_code_tasks"))
+    turn_running_code = bool(bg_tasks) if "active_bg_code_tasks" in entry else bool(
+        entry.get("turn_running_code", False)
+    )
+    last_code_tool = str(entry.get("last_code_tool") or "")[:120]
+    last_code_task = str(entry.get("last_code_task") or "")[:280]
+    if bg_tasks and (not last_code_tool or not last_code_task):
+        t_tool, t_task = _latest_bg_code_meta(bg_tasks)
+        last_code_tool = last_code_tool or t_tool
+        last_code_task = last_code_task or t_task
     return {
         "turn_delegated": bool(entry.get("turn_delegated", False)),
+        "turn_running_code": turn_running_code,
+        "active_bg_code_tasks": bg_tasks,
+        "last_code_tool": last_code_tool,
+        "last_code_task": last_code_task,
         "turn_plan_handoff": bool(entry.get("turn_plan_handoff", False)),
         "last_subagent_tool": str(entry.get("last_subagent_tool") or "")[:120],
         "last_subagent_task": str(entry.get("last_subagent_task") or "")[:280],
@@ -554,12 +830,40 @@ def _update_turn_store(
             prev_entry["ts"] = int(time.time())
 
             if latch_updates:
-                for lk in ("turn_delegated", "turn_plan_handoff", "is_subagent"):
+                for lk in ("turn_delegated", "turn_running_code", "turn_plan_handoff", "is_subagent"):
                     if lk in latch_updates:
                         prev_entry[lk] = bool(latch_updates[lk])
-                for lk, lim in (("last_subagent_tool", 120), ("last_subagent_task", 280)):
+                for lk, lim in (
+                    ("last_subagent_tool", 120),
+                    ("last_subagent_task", 280),
+                    ("last_code_tool", 120),
+                    ("last_code_task", 280),
+                ):
                     if lk in latch_updates:
                         prev_entry[lk] = str(latch_updates[lk] or "")[:lim]
+                if "kill_bg_task_id" in latch_updates:
+                    cur_bg = _sanitize_bg_code_tasks(prev_entry.get("active_bg_code_tasks"))
+                    _remove_bg_task_id(cur_bg, str(latch_updates["kill_bg_task_id"] or ""))
+                    prev_entry["active_bg_code_tasks"] = cur_bg
+                    prev_entry["turn_running_code"] = bool(cur_bg)
+                    if cur_bg:
+                        c_tool, c_task = _latest_bg_code_meta(cur_bg)
+                        prev_entry["last_code_tool"] = c_tool
+                        prev_entry["last_code_task"] = c_task
+                    else:
+                        prev_entry["last_code_tool"] = ""
+                        prev_entry["last_code_task"] = ""
+                if "active_bg_code_tasks" in latch_updates:
+                    clean_bg = _sanitize_bg_code_tasks(latch_updates["active_bg_code_tasks"])
+                    prev_entry["active_bg_code_tasks"] = clean_bg
+                    prev_entry["turn_running_code"] = bool(clean_bg)
+                    if clean_bg:
+                        c_tool, c_task = _latest_bg_code_meta(clean_bg)
+                        prev_entry["last_code_tool"] = c_tool
+                        prev_entry["last_code_task"] = c_task
+                    else:
+                        prev_entry["last_code_tool"] = ""
+                        prev_entry["last_code_task"] = ""
                 if "model_name" in latch_updates:
                     cleaned_model = str(latch_updates["model_name"] or "").strip()[:64]
                     if cleaned_model:
@@ -696,9 +1000,12 @@ def build_event_payload(
         or str(latch.get("model_name") or "").strip()
     )[:64]
     turn_delegated = bool(latch.get("turn_delegated", False))
+    turn_running_code = bool(latch.get("turn_running_code", False))
     turn_plan_handoff = bool(latch.get("turn_plan_handoff", False))
     last_sub_tool = str(latch.get("last_subagent_tool") or "")[:120]
     last_sub_task = str(latch.get("last_subagent_task") or "")[:280]
+    last_code_tool = str(latch.get("last_code_tool") or "")[:120]
+    last_code_task = str(latch.get("last_code_task") or "")[:280]
     sub_spawn: dict[str, Any] | None = None
 
     if event_name == "SessionStart":
@@ -762,6 +1069,9 @@ def build_event_payload(
             state = "SUBAGENT"
             tool = last_sub_tool or tool
             task = last_sub_task or _extract_tool_task(tool_name, parsed_args) or "Subagent active"
+        elif _is_code_exec_tool(tool, parsed_args):
+            state = "RUNNING"
+            task = _format_code_exec_task(tool, parsed_args) or tool
         else:
             state = "EXECUTING"
             task = _extract_tool_task(tool, parsed_args) or tool
@@ -770,14 +1080,18 @@ def build_event_payload(
             state = "IDLE"
             tool = "turn_complete"
             task = chat_title or last_user_input or "Turn error"
-        elif turn_delegated:
-            state = "SUBAGENT"
-            tool = last_sub_tool or "invoke_subagent"
-            task = last_sub_task or "Subagent active — awaiting report"
         elif turn_plan_handoff:
             state = "THINKING"
             tool = "plan_handoff"
             task = "Handing off plan phase"
+        elif turn_running_code:
+            state = "RUNNING"
+            tool = last_code_tool or "run_command"
+            task = last_code_task or "Background command running"
+        elif turn_delegated:
+            state = "SUBAGENT"
+            tool = last_sub_tool or "invoke_subagent"
+            task = last_sub_task or "Subagent active — awaiting report"
         else:
             state = "COMPLETE"
             tool = "turn_complete"
@@ -1171,25 +1485,35 @@ def main() -> int:
         tp = str(payload.get("transcriptPath") or "").strip()
         last_user_input = str(payload.get("lastUserInput") or "")
 
-        is_subagent, peek_ctx = _inspect_transcript(tp)
+        is_subagent, peek_ctx, bg_code_tasks = _inspect_transcript_full(tp)
         db_title, parent_id, nesting_depth = _lookup_db_meta(conv_id, tp)
         if parent_id or nesting_depth > 0:
             is_subagent = True
 
         tool_call = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
         tool_name = str(tool_call.get("name") or "").strip()[:120]
-        tool_args = _parse_tool_args(
+        tool_args = _normalize_tool_args(
             tool_call.get("args") if tool_call.get("args") is not None else tool_call.get("arguments")
         )
         incoming_model = str(payload.get("modelName") or payload.get("model") or "").strip()[:64]
-        latch_updates: dict[str, Any] | None = None
-        if event_name in ("SessionStart", "PreInvocation"):
+        latch_updates: dict[str, Any] = {}
+        if event_name == "SessionStart":
+            latch_updates = {
+                "turn_delegated": False,
+                "turn_plan_handoff": False,
+                "last_subagent_tool": "",
+                "last_subagent_task": "",
+                "active_bg_code_tasks": {},
+            }
+        elif event_name == "PreInvocation":
             latch_updates = {
                 "turn_delegated": False,
                 "turn_plan_handoff": False,
                 "last_subagent_tool": "",
                 "last_subagent_task": "",
             }
+            if bg_code_tasks is not None:
+                latch_updates["active_bg_code_tasks"] = bg_code_tasks
         elif event_name == "PreToolUse":
             if _is_delegation_tool(tool_name, tool_args):
                 latch_updates = {
@@ -1199,8 +1523,15 @@ def main() -> int:
                 }
             elif tool_name in _PLAN_HANDOFF_TOOLS:
                 latch_updates = {"turn_plan_handoff": True}
-        if latch_updates is None:
-            latch_updates = {}
+            elif tool_name.lower() == "manage_task" and (
+                str(tool_args.get("Action") or tool_args.get("action") or "").strip().lower() == "kill"
+            ):
+                kill_tid = str(tool_args.get("TaskId") or tool_args.get("task_id") or "").strip()
+                if kill_tid:
+                    latch_updates = {"kill_bg_task_id": kill_tid}
+        elif event_name == "Stop":
+            if bg_code_tasks is not None:
+                latch_updates["active_bg_code_tasks"] = bg_code_tasks
         latch_updates["is_subagent"] = bool(is_subagent)
         if incoming_model:
             latch_updates["model_name"] = incoming_model

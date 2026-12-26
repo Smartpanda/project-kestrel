@@ -17,6 +17,7 @@ APP_DIR = pathlib.Path(__file__).resolve().parents[1] / "app"
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
+import hook_bridge as hb  # noqa: E402
 import server as srv  # noqa: E402
 
 
@@ -386,7 +387,7 @@ class TestMultiAgentDiscovery(unittest.TestCase):
                     self.assertEqual(units_by_id["main-1"]["state"], "SUBAGENT")
                     self.assertEqual(units_by_id["sub-1"]["label"], "task-runner")
                     self.assertEqual(units_by_id["sub-1"]["tier"], "HELIUM")
-                    self.assertEqual(units_by_id["sub-1"]["state"], "EXECUTING")
+                    self.assertEqual(units_by_id["sub-1"]["state"], "RUNNING")
                     self.assertEqual(units_by_id["sub-1"]["parent_id"], "main-1")
                     self.assertEqual(units_by_id["sub-2"]["state"], "THINKING")
                     self.assertEqual(units_by_id["sub-3"]["parent_id"], "main-1")
@@ -433,6 +434,157 @@ class TestMultiAgentDiscovery(unittest.TestCase):
                     unit_ids = {u["id"] for u in after["units"]}
                     self.assertNotIn("sub-2", unit_ids)
                     self.assertNotIn("main-3", unit_ids)
+                finally:
+                    hub.close()
+
+    def test_running_code_state_repro_schedule_exclusion_and_ttl(self) -> None:
+        now = time.time()
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            db_path = root / "conversation_summaries.db"
+            conn = sqlite3.connect(str(db_path))
+            try:
+                conn.execute(SCHEMA_SQL)
+                conn.executemany(
+                    "INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?)",
+                    [
+                        ("repro-1", "Repro Main", "", 0, "CASCADE_RUN_STATUS_IDLE", 0, 0, "", _iso_utc(now - 2)),
+                        ("sched-1", "Sched Only", "", 0, "CASCADE_RUN_STATUS_IDLE", 0, 0, "", _iso_utc(now - 2)),
+                        ("stale-bg", "Stale BG", "", 0, "CASCADE_RUN_STATUS_IDLE", 0, 0, "", _iso_utc(now - 2)),
+                    ],
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            # 1) Repro 11:47:40: run_command -> GENERIC RUNNING task-7 -> 2 read_file -> PLANNER DONE
+            repro_entries = [
+                {"step_index": 0, "type": "USER_INPUT", "content": "Run release tests", "created_at": _iso_utc(now - 20)},
+                {
+                    "step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-carbon-high",
+                    "created_at": _iso_utc(now - 18),
+                    "tool_calls": [{"name": "run_command", "args": {"CommandLine": '"python3 -m unittest"', "toolSummary": '"Run unit tests"'}}],
+                },
+                {
+                    "step_index": 2, "type": "GENERIC", "status": "RUNNING", "created_at": _iso_utc(now - 10),
+                    "content": "Tool is running as a background task with task id: repro-1/task-7\nTask Description: python3 -m unittest",
+                },
+                {"step_index": 3, "type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-carbon-high", "created_at": _iso_utc(now - 8), "tool_calls": [{"name": "read_file"}, {"name": "read_file"}]},
+                {"step_index": 4, "type": "GENERIC", "status": "DONE", "created_at": _iso_utc(now - 7), "content": "ok1"},
+                {"step_index": 5, "type": "GENERIC", "status": "DONE", "created_at": _iso_utc(now - 6), "content": "ok2"},
+                {"step_index": 6, "type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-carbon-high", "created_at": _iso_utc(now - 5), "tool_calls": []},
+            ]
+            repro_tp = _write_transcript(root, "repro-1", repro_entries, now - 5)
+
+            # 2) Standalone schedule timer task-20 (must NOT latch RUNNING)
+            sched_entries = [
+                {"step_index": 0, "type": "USER_INPUT", "content": "Wait later", "created_at": _iso_utc(now - 15)},
+                {
+                    "step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-helium-high",
+                    "created_at": _iso_utc(now - 12),
+                    "tool_calls": [{"name": "schedule", "args": {"DurationSeconds": "600", "Prompt": '"watchdog"'}}],
+                },
+                {
+                    "step_index": 2, "type": "GENERIC", "status": "RUNNING", "created_at": _iso_utc(now - 10),
+                    "content": "Tool is running as a background task with task id: sched-1/task-20\nTask Description: Timer: 10m, Prompt: watchdog",
+                },
+                {"step_index": 3, "type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-helium-high", "created_at": _iso_utc(now - 8), "tool_calls": []},
+            ]
+            sched_tp = _write_transcript(root, "sched-1", sched_entries, now - 8)
+
+            # 3) Orphaned bg task-7 past BG_TASK_TTL_S (must decay / exclude)
+            stale_entries = [
+                {"step_index": 0, "type": "USER_INPUT", "content": "Old cmd", "created_at": _iso_utc(now - 300)},
+                {
+                    "step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-carbon-high",
+                    "created_at": _iso_utc(now - 260),
+                    "tool_calls": [{"name": "run_command", "args": {"CommandLine": '"sleep 999"'}}],
+                },
+                {
+                    "step_index": 2, "type": "GENERIC", "status": "RUNNING", "created_at": _iso_utc(now - 250),
+                    "content": "Tool is running as a background task with task id: stale-bg/task-7\nTask Description: sleep 999",
+                },
+            ]
+            stale_tp = _write_transcript(root, "stale-bg", stale_entries, now - 250)
+
+            # Hook transcript inspection + Stop precedence
+            _, _, bg_repro = hb._inspect_transcript_full(str(repro_tp), now_s=now)
+            self.assertIn("repro-1/task-7", bg_repro or {})
+            ev_stop_run = hb.build_event_payload(
+                {"hookEventName": "Stop", "conversationId": "repro-1", "terminationReason": "COMPLETE"},
+                is_subagent=False, chat_title="Repro", context_tokens=1000, token_delta=0,
+                turn_latch={"turn_running_code": True, "turn_delegated": True, "last_code_tool": "run_command", "last_code_task": "Run unit tests"},
+            )
+            self.assertEqual(ev_stop_run["state"], "RUNNING")
+
+            # After task-7 completion wakeup + final PLANNER DONE -> COMPLETE
+            repro_entries.extend([
+                {"step_index": 7, "type": "SYSTEM_MESSAGE", "status": "DONE", "created_at": _iso_utc(now - 3), "content": 'sender=repro-1/task-7 Task id "repro-1/task-7" finished with result: ok'},
+                {"step_index": 8, "type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-carbon-high", "created_at": _iso_utc(now - 1), "tool_calls": []},
+            ])
+            _, _, bg_after = hb._inspect_transcript_full(str(repro_tp), now_s=now)
+            self.assertEqual(len(bg_repro or {}), 1)
+            _write_transcript(root, "repro-1", repro_entries, now - 1)
+            _, _, bg_done = hb._inspect_transcript_full(str(repro_tp), now_s=now)
+            self.assertEqual(bg_done, {})
+            ev_stop_done = hb.build_event_payload(
+                {"hookEventName": "Stop", "conversationId": "repro-1", "terminationReason": "COMPLETE"},
+                is_subagent=False, chat_title="Repro", context_tokens=1200, token_delta=0,
+                turn_latch={"turn_running_code": False, "turn_delegated": False},
+            )
+            self.assertEqual(ev_stop_done["state"], "COMPLETE")
+
+            # schedule exclusion: standalone -> COMPLETE; with delegation -> SUBAGENT
+            _, _, bg_sched = hb._inspect_transcript_full(str(sched_tp), now_s=now)
+            self.assertEqual(bg_sched, {})
+            ev_sched_alone = hb.build_event_payload(
+                {"hookEventName": "Stop", "conversationId": "sched-1", "terminationReason": "COMPLETE"},
+                is_subagent=False, chat_title="Sched", context_tokens=500, token_delta=0,
+                turn_latch={"turn_running_code": False, "turn_delegated": False},
+            )
+            self.assertEqual(ev_sched_alone["state"], "COMPLETE")
+            ev_sched_del = hb.build_event_payload(
+                {"hookEventName": "Stop", "conversationId": "sched-1", "terminationReason": "COMPLETE"},
+                is_subagent=False, chat_title="Sched", context_tokens=500, token_delta=0,
+                turn_latch={"turn_running_code": False, "turn_delegated": True, "last_subagent_tool": "invoke_subagent", "last_subagent_task": "Worker"},
+            )
+            self.assertEqual(ev_sched_del["state"], "SUBAGENT")
+
+            # Sync PreToolUse mapping
+            for tool_name, args, exp in (
+                ("run_command", {"CommandLine": "ls", "toolSummary": "List files"}, "RUNNING"),
+                ("Bash", {"command": "pytest"}, "RUNNING"),
+                ("manage_task", {"Action": "send_input", "TaskId": "t1"}, "RUNNING"),
+                ("read_file", {"Path": "/tmp/a.py"}, "EXECUTING"),
+                ("edit_file", {"Path": "/tmp/a.py"}, "EXECUTING"),
+                ("manage_task", {"Action": "status", "TaskId": "t1"}, "EXECUTING"),
+            ):
+                ev = hb.build_event_payload(
+                    {"hookEventName": "PreToolUse", "conversationId": "sync-1", "toolCall": {"name": tool_name, "args": args}},
+                    is_subagent=False, chat_title="Sync", context_tokens=500, token_delta=0,
+                )
+                self.assertEqual(ev["state"], exp, f"{tool_name} ({args}) -> {ev['state']} != {exp}")
+
+            # Stale TTL decay in transcript scanner + server discovery
+            _, _, bg_stale = hb._inspect_transcript_full(str(stale_tp), now_s=now)
+            self.assertEqual(bg_stale, {})
+            # Rewrite repro-1 with task-7 active for server discovery check + break COMPLETE hold
+            _write_transcript(root, "repro-1", repro_entries[:-2], now - 2)
+            glob_pat = str(root / "brain" / "*" / ".system_generated" / "logs" / "transcript.jsonl")
+            with (
+                mock.patch.object(srv, "ANTIGRAVITY_ROOTS", (str(root),)),
+                mock.patch.object(srv, "TRANSCRIPT_GLOB", glob_pat),
+            ):
+                hub = srv.EventHub(discover_on_init=False)
+                try:
+                    hub.validate_and_publish({"state": "COMPLETE", "tool": "turn_complete", "task": "done", "conversation_id": "repro-1", "hook_event": "Stop"})
+                    hub.refresh_local_chats(force=True)
+                    agents = hub.health()["agents"]
+                    by_id = {u["id"]: u for u in agents["units"]}
+                    self.assertIn("repro-1", by_id)
+                    self.assertEqual(by_id["repro-1"]["state"], "RUNNING")
+                    self.assertNotIn("sched-1", by_id)
+                    self.assertNotIn("stale-bg", by_id)
                 finally:
                     hub.close()
 
