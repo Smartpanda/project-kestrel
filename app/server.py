@@ -6,9 +6,11 @@ from __future__ import annotations
 import argparse
 import collections
 import contextlib
+import datetime
 import glob
 import html
 import http.server
+import inspect
 import json
 import math
 import os
@@ -34,6 +36,7 @@ import dyad  # noqa: E402
 from security import (  # noqa: E402
     SNIPPETS_COOKIE,
     PAIRING_COOKIE,
+    REMOTE_HEADERS,
     PairRateLimiter,
     build_session_cookie,
     build_snippets_cookie,
@@ -44,6 +47,7 @@ from security import (  # noqa: E402
     is_allowed_host,
     is_https_request,
     is_loopback_host,
+    is_loopback_ip,
     is_public_path,
     is_remote_request,
     is_same_origin,
@@ -56,6 +60,7 @@ from security import (  # noqa: E402
 from alerts import AlertDispatcher  # noqa: E402
 import model_catalog  # noqa: E402
 from token_lab_engine import MODEL_CATALOG, TokenLabEngine  # noqa: E402
+import updater  # noqa: E402
 
 VALID_STATES = frozenset({"IDLE", "THINKING", "EXECUTING", "SUBAGENT", "COMPLETE"})
 VALID_MODEL_TIERS = model_catalog.FAMILY_IDS
@@ -85,6 +90,7 @@ MAX_TRACKED_CHATS = 32
 MAX_CHATS_RESPONSE = 24
 DISCOVERY_LIMIT = 18
 DISCOVERY_TTL_S = 3.0
+DB_ACTIVE_MAX_STALE_S = 900.0
 CHATS_EMIT_INTERVAL_S = 1.0
 HEAD_READ_BYTES = 8 * 1024
 TAIL_READ_BYTES = 256 * 1024
@@ -107,7 +113,94 @@ SW_PATH = BASE_DIR / "sw.js"
 ICONS_DIR = BASE_DIR / "icons"
 SFX_DIR = BASE_DIR / "sfx"
 TOYS_DIR = BASE_DIR / "toys"
-RUN_DIR = pathlib.Path(os.environ.get("KESTREL_RUN_DIR", "").strip() or (BASE_DIR / ".run")).expanduser()
+def _default_run_dir() -> pathlib.Path:
+    env_dir = os.environ.get("KESTREL_RUN_DIR", "").strip()
+    if env_dir:
+        return pathlib.Path(env_dir).expanduser()
+    if getattr(sys, "frozen", False):
+        exe_dir = pathlib.Path(sys.executable).resolve().parent
+        pf_roots = [
+            p
+            for p in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"))
+            if p
+        ]
+        under_pf = False
+        exe_norm = os.path.normcase(str(exe_dir))
+        for pf in pf_roots:
+            pf_norm = os.path.normcase(str(pathlib.Path(pf).resolve()))
+            if exe_norm == pf_norm or exe_norm.startswith(pf_norm + os.sep):
+                under_pf = True
+                break
+        if not under_pf:
+            candidate = exe_dir / ".run"
+            try:
+                candidate.mkdir(parents=True, exist_ok=True)
+                fd, probe = tempfile.mkstemp(prefix=".writecheck.", dir=str(candidate))
+                os.close(fd)
+                os.unlink(probe)
+                return candidate
+            except OSError:
+                pass
+        local_base = os.environ.get("LOCALAPPDATA") or str(pathlib.Path.home())
+        return pathlib.Path(local_base) / "ProjectKestrel" / ".run"
+    return BASE_DIR / ".run"
+
+
+def _write_pid_file(run_dir: pathlib.Path, host: str, port: int) -> pathlib.Path:
+    run_path = pathlib.Path(run_dir)
+    run_path.mkdir(parents=True, exist_ok=True)
+    pid_path = run_path / "server.pid"
+    payload = json.dumps({"pid": os.getpid(), "host": host, "port": int(port)})
+    fd, tmp_name = tempfile.mkstemp(prefix=".server.pid.", dir=str(run_path))
+    tmp_path = pathlib.Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, pid_path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return pid_path
+
+
+def _quarantine_corrupt_file(path: pathlib.Path) -> None:
+    try:
+        corrupt_path = path.with_name(path.name + ".corrupt")
+        os.replace(str(path), str(corrupt_path))
+    except OSError:
+        pass
+
+
+def _remove_pid_file(pid_path: pathlib.Path | None, expected_pid: int | None) -> None:
+    if pid_path is None or not pid_path.is_file():
+        return
+    try:
+        if expected_pid is not None:
+            raw = pid_path.read_text(encoding="utf-8")
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                _quarantine_corrupt_file(pid_path)
+                return
+            raw_pid = data.get("pid")
+            if not isinstance(raw_pid, int) or isinstance(raw_pid, bool):
+                _quarantine_corrupt_file(pid_path)
+                return
+            if raw_pid != expected_pid:
+                return
+        pid_path.unlink(missing_ok=True)
+    except (json.JSONDecodeError, ValueError):
+        _quarantine_corrupt_file(pid_path)
+        return
+    except OSError:
+        return
+
+
+RUN_DIR = _default_run_dir()
 
 TRANSCRIPT_GLOB = os.path.expanduser(
     "~/.gemini/antigravity*/brain/*/.system_generated/logs/transcript.jsonl"
@@ -169,10 +262,61 @@ def _tail_has_forked_swarm(tail: str) -> bool:
     return False
 
 
-def _load_summary_metadata() -> tuple[dict[str, str], set[str], dict[str, str]]:
+def _parse_iso_timestamp_s(raw: Any) -> float:
+    if not isinstance(raw, str):
+        return 0.0
+    s = raw.strip()
+    if not s:
+        return 0.0
+    try:
+        normalized = s.replace("Z", "+00:00")
+        dt = datetime.datetime.fromisoformat(normalized)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return float(dt.timestamp())
+    except ValueError:
+        # Handle fractional seconds with non-3/6 digit lengths on older Python runtimes.
+        m = re.match(
+            r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(.*)$",
+            s,
+        )
+        if not m:
+            return 0.0
+        date_part, time_part, frac, tz_part = m.groups()
+        frac_fixed = f".{frac[:6].ljust(6, '0')}" if frac else ""
+        tz_fixed = "+00:00" if tz_part in ("", "Z") else tz_part
+        try:
+            dt = datetime.datetime.fromisoformat(f"{date_part}T{time_part}{frac_fixed}{tz_fixed}")
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.timezone.utc)
+            return float(dt.timestamp())
+        except ValueError:
+            return 0.0
+
+
+def _resolve_root_main_id(
+    cid: str, parent_map: dict[str, str], subagent_ids: set[str]
+) -> str:
+    cur = cid
+    visited: set[str] = {cid}
+    for _ in range(6):
+        parent = parent_map.get(cur, "")
+        if not parent or parent in visited:
+            break
+        visited.add(parent)
+        cur = parent
+        if cur not in subagent_ids:
+            return cur
+    return cur if cur != cid else parent_map.get(cid, "")
+
+
+def _load_live_summary_rows() -> tuple[
+    dict[str, str], set[str], dict[str, str], dict[str, dict[str, Any]]
+]:
     titles: dict[str, str] = {}
     subagent_ids: set[str] = set()
     parent_map: dict[str, str] = {}
+    row_meta: dict[str, dict[str, Any]] = {}
     for root in ANTIGRAVITY_ROOTS:
         db_path = os.path.join(root, "conversation_summaries.db")
         if not os.path.isfile(db_path):
@@ -180,35 +324,100 @@ def _load_summary_metadata() -> tuple[dict[str, str], set[str], dict[str, str]]:
         conn: sqlite3.Connection | None = None
         try:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=0.5)
-            rows = conn.execute(
-                "SELECT conversation_id, title, parent_conversation_id, nesting_depth "
-                "FROM conversation_summaries"
-            ).fetchall()
-            for cid, title, parent_id, depth in rows:
+            extended = True
+            try:
+                rows = conn.execute(
+                    "SELECT conversation_id, title, parent_conversation_id, nesting_depth, "
+                    "status, not_fully_idle, killed, agent_name, last_modified_time "
+                    "FROM conversation_summaries"
+                ).fetchall()
+            except sqlite3.OperationalError:
+                extended = False
+                rows = conn.execute(
+                    "SELECT conversation_id, title, parent_conversation_id, nesting_depth "
+                    "FROM conversation_summaries"
+                ).fetchall()
+            for row in rows:
+                cid, title, parent_id, depth = row[0], row[1], row[2], row[3]
                 if not isinstance(cid, str) or not cid:
                     continue
                 if isinstance(title, str) and title.strip() and cid not in titles:
                     cleaned = _clean_single_line(title, 140)
                     if cleaned:
                         titles[cid] = cleaned
-                clean_parent = parent_id.strip() if isinstance(parent_id, str) and parent_id.strip() else ""
+                clean_parent = (
+                    parent_id.strip()
+                    if isinstance(parent_id, str) and parent_id.strip()
+                    else ""
+                )
                 if clean_parent and cid not in parent_map:
                     parent_map[cid] = clean_parent
-                if clean_parent or (
-                    isinstance(depth, (int, float)) and depth > 0
-                ):
+                depth_num = int(depth) if isinstance(depth, (int, float)) else 0
+                if clean_parent or depth_num > 0:
                     subagent_ids.add(cid)
+                if extended:
+                    raw_status, raw_nfi, raw_killed, raw_agent_name, raw_lmt = (
+                        row[4],
+                        row[5],
+                        row[6],
+                        row[7],
+                        row[8],
+                    )
+                    last_modified_s = _parse_iso_timestamp_s(raw_lmt)
+                    prev = row_meta.get(cid)
+                    if prev is None or last_modified_s >= float(
+                        prev.get("last_modified_s", 0.0)
+                    ):
+                        row_meta[cid] = {
+                            "status": str(raw_status or "").strip(),
+                            "not_fully_idle": bool(raw_nfi),
+                            "killed": bool(raw_killed),
+                            "agent_name": _clean_single_line(raw_agent_name or "", 64),
+                            "parent_id": clean_parent,
+                            "nesting_depth": depth_num,
+                            "last_modified_s": last_modified_s,
+                        }
         except (OSError, sqlite3.Error):
             continue
         finally:
             if conn is not None:
                 with contextlib.suppress(sqlite3.Error):
                     conn.close()
+    return titles, subagent_ids, parent_map, row_meta
+
+
+def _load_summary_metadata() -> tuple[dict[str, str], set[str], dict[str, str]]:
+    titles, subagent_ids, parent_map, _ = _load_live_summary_rows()
     return titles, subagent_ids, parent_map
 
 
-def _inspect_local_transcript(tp_str: str) -> tuple[bool, str, int]:
-    """Return (is_subagent, first_user_snippet, latest_context_tokens)."""
+def _extract_last_tool_name(tool_calls: Any) -> str:
+    if not isinstance(tool_calls, list) or not tool_calls:
+        return ""
+    last = tool_calls[-1]
+    if isinstance(last, str):
+        return last.strip()[:120]
+    if isinstance(last, dict):
+        name = last.get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()[:120]
+        fn = last.get("function")
+        if isinstance(fn, dict):
+            fn_name = fn.get("name")
+            if isinstance(fn_name, str) and fn_name.strip():
+                return fn_name.strip()[:120]
+    return ""
+
+
+def _inspect_local_transcript_details(tp_str: str) -> dict[str, Any]:
+    """Inspect a main transcript head/tail for subagent markers, tokens, model, and tool."""
+    empty = {
+        "is_subagent": False,
+        "first_prompt": "",
+        "context_tokens": 0,
+        "latest_model": "",
+        "latest_tool": "",
+    }
     try:
         with open(tp_str, "rb") as fh:
             head_text = fh.read(HEAD_READ_BYTES).decode("utf-8", errors="replace")
@@ -224,13 +433,13 @@ def _inspect_local_transcript(tp_str: str) -> tuple[bool, str, int]:
                 if first_is_user is None:
                     first_is_user = entry.get("type") == "USER_INPUT"
                     if not first_is_user:
-                        return True, "", 0
+                        return {**empty, "is_subagent": True}
                 if entry.get("type") == "USER_INPUT" and not first_prompt:
                     first_prompt = _clean_single_line(entry.get("content") or "", 64)
                     break
 
             if first_is_user is None:
-                return False, "", 0
+                return empty
 
             fh.seek(0, os.SEEK_END)
             size = fh.tell()
@@ -243,9 +452,11 @@ def _inspect_local_transcript(tp_str: str) -> tuple[bool, str, int]:
         tail_text = raw_tail.decode("utf-8", errors="replace")
 
         if _tail_has_forked_swarm(tail_text):
-            return True, "", 0
+            return {**empty, "is_subagent": True}
 
         latest_ctx = 0
+        latest_model = ""
+        latest_tool = ""
         for raw_line in tail_text.splitlines():
             s = raw_line.strip()
             if not s:
@@ -266,44 +477,195 @@ def _inspect_local_transcript(tp_str: str) -> tuple[bool, str, int]:
                     total = int(in_tok) + int(cache_tok)
                     if total > 0:
                         latest_ctx = total
-        return False, first_prompt, max(0, latest_ctx)
+                raw_model = entry.get("model")
+                if isinstance(raw_model, str) and raw_model.strip():
+                    latest_model = raw_model.strip()[:64]
+                latest_tool = _extract_last_tool_name(entry.get("tool_calls"))
+        return {
+            "is_subagent": False,
+            "first_prompt": first_prompt,
+            "context_tokens": max(0, latest_ctx),
+            "latest_model": latest_model,
+            "latest_tool": latest_tool,
+        }
     except (OSError, json.JSONDecodeError, ValueError):
-        return False, "", 0
+        return empty
+
+
+def _inspect_local_transcript(tp_str: str) -> tuple[bool, str, int]:
+    """Return (is_subagent, first_user_snippet, latest_context_tokens)."""
+    details = _inspect_local_transcript_details(tp_str)
+    return (
+        bool(details["is_subagent"]),
+        str(details["first_prompt"]),
+        int(details["context_tokens"]),
+    )
+
+
+def _inspect_subagent_transcript(tp_str: str) -> tuple[str, str, str]:
+    """Return (latest_model, latest_tool, inferred_state) from the tail 64 KiB."""
+    latest_model = ""
+    latest_tool = ""
+    inferred_state = "THINKING"
+    try:
+        with open(tp_str, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            offset = max(0, size - (64 * 1024))
+            fh.seek(offset, os.SEEK_SET)
+            raw_tail = fh.read()
+        if offset > 0:
+            raw_tail = raw_tail.split(b"\n", 1)[1] if b"\n" in raw_tail else b""
+        tail_text = raw_tail.decode("utf-8", errors="replace")
+        for raw_line in tail_text.splitlines():
+            s = raw_line.strip()
+            if not s:
+                continue
+            try:
+                entry = json.loads(s)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(entry, dict) or entry.get("type") != "PLANNER_RESPONSE":
+                continue
+            raw_model = entry.get("model")
+            if isinstance(raw_model, str) and raw_model.strip():
+                latest_model = raw_model.strip()[:64]
+            tool_name = _extract_last_tool_name(entry.get("tool_calls"))
+            latest_tool = tool_name
+            inferred_state = "EXECUTING" if tool_name else "THINKING"
+    except (OSError, ValueError):
+        pass
+    return latest_model, latest_tool, inferred_state
 
 
 def discover_local_chats(limit: int = DISCOVERY_LIMIT) -> list[dict[str, Any]]:
-    """Scan local Antigravity transcripts by mtime desc, skipping subagents."""
-    titles, subagent_ids, _ = _load_summary_metadata()
-    candidates: list[tuple[float, str, str]] = []
+    """Scan local Antigravity transcripts and live DB rows, grouping active subagents under their root Main."""
+    titles, subagent_ids, parent_map, row_meta = _load_live_summary_rows()
+    now_wall_s = time.time()
+
+    transcript_by_id: dict[str, tuple[float, str]] = {}
     for tp_str in glob.glob(TRANSCRIPT_GLOB):
         try:
             mtime = os.path.getmtime(tp_str)
             conv_id = pathlib.Path(tp_str).parents[2].name
         except (OSError, IndexError):
             continue
-        if not conv_id or conv_id in subagent_ids:
+        if not conv_id:
             continue
-        candidates.append((mtime, conv_id, tp_str))
+        prev = transcript_by_id.get(conv_id)
+        if prev is None or mtime > prev[0]:
+            transcript_by_id[conv_id] = (mtime, tp_str)
 
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    seen: set[str] = set()
+    active_subs_by_root: dict[str, list[dict[str, Any]]] = {}
+    for sid in subagent_ids:
+        tr = transcript_by_id.get(sid)
+        if tr is None:
+            continue
+        meta = row_meta.get(sid)
+        if not meta or meta["killed"]:
+            continue
+        is_active = (meta["status"] == "CASCADE_RUN_STATUS_RUNNING") or bool(
+            meta["not_fully_idle"]
+        )
+        if not is_active:
+            continue
+        sub_mtime, sub_tp_str = tr
+        fresh_s = max(sub_mtime, float(meta["last_modified_s"]))
+        if (now_wall_s - fresh_s) > DB_ACTIVE_MAX_STALE_S:
+            continue
+        root_main_id = _resolve_root_main_id(sid, parent_map, subagent_ids)
+        if not root_main_id or root_main_id in subagent_ids:
+            continue
+        sub_model, sub_tool, sub_state = _inspect_subagent_transcript(sub_tp_str)
+        label = titles.get(sid) or meta["agent_name"] or sid[:8]
+        if sub_model:
+            tier = classify_model_tier(sub_model, "HELIUM")
+        else:
+            tier = "NEON" if "neon" in label.lower() else "HELIUM"
+        active_subs_by_root.setdefault(root_main_id, []).append(
+            {
+                "id": sid[:120],
+                "parent_id": root_main_id[:120],
+                "label": label[:140],
+                "model": sub_model,
+                "tier": tier,
+                "state": sub_state,
+                "tool": sub_tool,
+                "updated_ms": int(fresh_s * 1000),
+            }
+        )
+
+    candidates: list[tuple[int, float, float, str, str, list[dict[str, Any]], dict[str, Any] | None, bool]] = []
+    for conv_id, (mtime, tp_str) in transcript_by_id.items():
+        if conv_id in subagent_ids:
+            continue
+        meta = row_meta.get(conv_id)
+        child_subs = active_subs_by_root.get(conv_id, [])
+        raw_db_active = bool(
+            meta
+            and not meta["killed"]
+            and (
+                meta["status"] == "CASCADE_RUN_STATUS_RUNNING"
+                or meta["not_fully_idle"]
+            )
+        ) or bool(child_subs)
+        latest_activity_s = max(
+            [mtime, float(meta["last_modified_s"]) if meta else 0.0]
+            + [c["updated_ms"] / 1000.0 for c in child_subs]
+        )
+        db_running = raw_db_active and (
+            (now_wall_s - latest_activity_s) <= DB_ACTIVE_MAX_STALE_S
+        )
+        candidates.append(
+            (
+                1 if db_running else 0,
+                latest_activity_s,
+                mtime,
+                conv_id,
+                tp_str,
+                child_subs,
+                meta,
+                db_running,
+            )
+        )
+
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
     results: list[dict[str, Any]] = []
-    for mtime, conv_id, tp_str in candidates:
-        if conv_id in seen:
+    for (
+        _active_rank,
+        latest_activity_s,
+        mtime,
+        conv_id,
+        tp_str,
+        child_subs,
+        meta,
+        db_running,
+    ) in candidates:
+        details = _inspect_local_transcript_details(tp_str)
+        if details["is_subagent"]:
             continue
-        is_sub, first_prompt, ctx_tokens = _inspect_local_transcript(tp_str)
-        if is_sub:
-            continue
-        seen.add(conv_id)
-        title = titles.get(conv_id) or first_prompt or conv_id[:8]
-        quota_pct = round(min(100.0, (ctx_tokens / float(model_catalog.lock_for("CARBON", False))) * 100.0), 1)
+        ctx_tokens = int(details["context_tokens"])
+        title = titles.get(conv_id) or str(details["first_prompt"]) or conv_id[:8]
+        quota_pct = round(
+            min(
+                100.0,
+                (ctx_tokens / float(model_catalog.lock_for("CARBON", False))) * 100.0,
+            ),
+            1,
+        )
         results.append(
             {
                 "id": conv_id[:120],
                 "title": title[:140],
-                "updated_ts": int(mtime * 1000),
+                "updated_ts": int((latest_activity_s if db_running else mtime) * 1000),
                 "context_tokens": ctx_tokens,
                 "quota_pct": quota_pct,
+                "db_running": db_running,
+                "db_status": str(meta["status"]) if meta else "",
+                "db_nfi": bool(meta["not_fully_idle"]) if meta else False,
+                "model": str(details["latest_model"]),
+                "last_tool": str(details["latest_tool"]),
+                "active_subagents": child_subs,
             }
         )
         if len(results) >= limit:
@@ -379,6 +741,7 @@ class EventHub:
         self._chats: dict[str, dict[str, Any]] = {}
         self._parent_subagents: dict[str, dict[str, Any]] = {}
         self._subagents: dict[str, dict[str, Any]] = {}
+        self._db_subagent_ids: set[str] = set()
         self._pending_sub_spawns: dict[str, list[dict[str, Any]]] = {}
         self._parent_map_cache: dict[str, str] = {}
         self._parent_map_ts: float = 0.0
@@ -494,11 +857,16 @@ class EventHub:
 
     def _merge_discovered_locked(self, discovered: list[dict[str, Any]]) -> bool:
         changed = False
+        now_s = time.monotonic()
+        now_ms = int(time.time() * 1000)
+        has_db_schema = any("db_running" in d for d in discovered)
+        seen_db_sids: set[str] = set()
+
         for item in discovered:
             cid = item["id"]
-            existing = self._chats.get(cid)
-            if existing is None:
-                self._chats[cid] = {
+            chat = self._chats.get(cid)
+            if chat is None:
+                chat = {
                     "id": cid,
                     "title": item["title"],
                     "state": "IDLE",
@@ -512,18 +880,157 @@ class EventHub:
                     "events": 0,
                     "history": collections.deque(maxlen=HISTORY_LIMIT),
                 }
+                self._chats[cid] = chat
                 changed = True
-            elif existing["events"] == 0:
+            elif chat["events"] == 0:
                 if (
-                    existing["title"] != item["title"]
-                    or existing["updated_ts"] != item["updated_ts"]
-                    or existing["context_tokens"] != item["context_tokens"]
+                    chat["title"] != item["title"]
+                    or chat["updated_ts"] != item["updated_ts"]
+                    or chat["context_tokens"] != item["context_tokens"]
                 ):
-                    existing["title"] = item["title"]
-                    existing["updated_ts"] = max(existing["updated_ts"], item["updated_ts"])
-                    existing["context_tokens"] = item["context_tokens"]
-                    existing["quota_pct"] = item["quota_pct"]
+                    chat["title"] = item["title"]
+                    chat["updated_ts"] = max(chat["updated_ts"], item["updated_ts"])
+                    chat["context_tokens"] = item["context_tokens"]
+                    chat["quota_pct"] = item["quota_pct"]
                     changed = True
+
+            if item.get("model") and not chat.get("model"):
+                chat["model"] = str(item["model"])
+                chat["tier"] = classify_model_tier(str(item["model"]), "CARBON")
+                changed = True
+
+            active_subs = item.get("active_subagents") or []
+            if item.get("db_running") is True:
+                if chat.get("db_running") is not True:
+                    chat["db_running"] = True
+                    changed = True
+                chat["updated_ts"] = max(int(chat.get("updated_ts", 0)), int(item["updated_ts"]))
+                last_hook_ts = int(chat.get("last_hook_ts", 0))
+                db_status = str(item.get("db_status") or "")
+                db_nfi = bool(item.get("db_nfi"))
+                in_complete_hold = (
+                    chat.get("state") == "COMPLETE"
+                    and last_hook_ts > 0
+                    and (now_ms - last_hook_ts) < (self._complete_hold_s * 1000.0)
+                    and not active_subs
+                    and db_status != "CASCADE_RUN_STATUS_RUNNING"
+                )
+                if not in_complete_hold:
+                    cur_state = str(chat.get("state") or "")
+                    target_state = cur_state
+                    if active_subs or (db_status != "CASCADE_RUN_STATUS_RUNNING" and db_nfi):
+                        if cur_state in ("", "IDLE", "COMPLETE"):
+                            target_state = "SUBAGENT"
+                        elif (
+                            cur_state in ("THINKING", "EXECUTING")
+                            and active_subs
+                            and db_status != "CASCADE_RUN_STATUS_RUNNING"
+                        ):
+                            target_state = "SUBAGENT"
+                    elif cur_state in ("", "IDLE", "COMPLETE"):
+                        target_state = "EXECUTING" if item.get("last_tool") else "THINKING"
+                    if target_state != cur_state:
+                        chat["state"] = target_state
+                        changed = True
+                    if (
+                        target_state == "EXECUTING"
+                        and item.get("last_tool")
+                        and chat.get("tool") in ("", "standby")
+                    ):
+                        chat["tool"] = str(item["last_tool"])
+                        changed = True
+            elif "db_running" in item and item.get("db_running") is False:
+                if chat.get("db_running") is True:
+                    chat["db_running"] = False
+                    changed = True
+                    if (
+                        chat.get("state") in ("THINKING", "EXECUTING", "SUBAGENT")
+                        and (now_ms - int(chat.get("last_hook_ts", 0))) > 5_000
+                    ):
+                        chat["state"] = "IDLE"
+                        changed = True
+
+            for sub_item in active_subs:
+                sid = str(sub_item.get("id") or "")
+                pid = str(sub_item.get("parent_id") or cid)
+                if not sid or not pid:
+                    continue
+                seen_db_sids.add(sid)
+                pstate = self._parent_subagents.setdefault(
+                    pid,
+                    {
+                        "active_children": set(),
+                        "pending_spawns": 0,
+                        "turn_delegated": False,
+                        "last_sub_ts": 0.0,
+                        "last_sub_label": "",
+                        "tools_since_invoke": 0,
+                    },
+                )
+                existing_sub = self._subagents.get(sid)
+                if existing_sub is None:
+                    if self._pending_sub_spawns.get(pid):
+                        self._pending_sub_spawns[pid].pop(0)
+                        if not self._pending_sub_spawns[pid]:
+                            del self._pending_sub_spawns[pid]
+                        pstate["pending_spawns"] = len(
+                            self._pending_sub_spawns.get(pid, [])
+                        )
+                    self._subagents[sid] = {
+                        "id": sid,
+                        "kind": "SUB",
+                        "parent_id": pid,
+                        "tier": str(sub_item.get("tier") or "HELIUM"),
+                        "model": str(sub_item.get("model") or ""),
+                        "label": str(sub_item.get("label") or sid[:8]),
+                        "state": str(sub_item.get("state") or "THINKING"),
+                        "tool": str(sub_item.get("tool") or ""),
+                        "spawn_ts_ms": int(sub_item.get("updated_ms") or now_ms),
+                        "updated_ms": int(sub_item.get("updated_ms") or now_ms),
+                        "updated_mono": now_s,
+                    }
+                    changed = True
+                else:
+                    recent_hook = (
+                        now_s - float(existing_sub.get("last_hook_mono", 0.0))
+                    ) <= 10.0 and float(existing_sub.get("last_hook_mono", 0.0)) > 0.0
+                    existing_sub["updated_mono"] = now_s
+                    new_updated_ms = max(
+                        int(sub_item.get("updated_ms") or 0),
+                        int(existing_sub.get("updated_ms") or 0),
+                    )
+                    if new_updated_ms != existing_sub.get("updated_ms"):
+                        existing_sub["updated_ms"] = new_updated_ms
+                    if not recent_hook:
+                        updates = {
+                            "parent_id": pid,
+                            "label": str(sub_item.get("label") or existing_sub.get("label") or sid[:8]),
+                            "model": str(sub_item.get("model") or existing_sub.get("model") or ""),
+                            "tier": str(sub_item.get("tier") or existing_sub.get("tier") or "HELIUM"),
+                            "state": str(sub_item.get("state") or existing_sub.get("state") or "THINKING"),
+                            "tool": str(sub_item.get("tool") or ""),
+                        }
+                        for key, val in updates.items():
+                            if existing_sub.get(key) != val:
+                                existing_sub[key] = val
+                                changed = True
+                self._db_subagent_ids.add(sid)
+                pstate["active_children"].add(sid)
+
+        if not discovered or has_db_schema:
+            for stale_sid in list(self._db_subagent_ids - seen_db_sids):
+                self._db_subagent_ids.discard(stale_sid)
+                sub = self._subagents.get(stale_sid)
+                if sub is not None and (
+                    now_s - float(sub.get("last_hook_mono", 0.0))
+                ) > 10.0:
+                    pid = str(sub.get("parent_id") or "")
+                    del self._subagents[stale_sid]
+                    pstate = self._parent_subagents.get(pid)
+                    if pstate is not None:
+                        pstate["active_children"].discard(stale_sid)
+                    changed = True
+
         if changed:
             self._prune_chats_locked()
         return changed
@@ -553,8 +1060,33 @@ class EventHub:
                 return
             self._last_discovery_at = now
         discovered = discover_local_chats(limit=DISCOVERY_LIMIT)
+        chats_payload: dict[str, Any] | None = None
+        subscribers: list[queue.Queue[tuple[str, dict[str, Any]] | None]] = []
         with self._lock:
-            self._merge_discovered_locked(discovered)
+            changed = self._merge_discovered_locked(discovered)
+            if changed and self._subscribers and not self._closed:
+                now_mono = time.monotonic()
+                elapsed = now_mono - self._last_chats_emit_at
+                if elapsed >= self._chats_emit_interval_s:
+                    self._cancel_chats_timer_locked()
+                    self._chats_dirty = False
+                    self._last_chats_emit_at = now_mono
+                    chats_payload = self._chats_sse_payload_locked()
+                    self._sync_complete_idle_timer_locked(
+                        chats_payload["agents"], reset=False
+                    )
+                    subscribers = list(self._subscribers)
+                else:
+                    self._chats_dirty = True
+                    if self._pending_chats_timer is None:
+                        delay = max(0.01, self._chats_emit_interval_s - elapsed)
+                        timer = threading.Timer(delay, self._flush_throttled_chats)
+                        timer.daemon = True
+                        self._pending_chats_timer = timer
+                        timer.start()
+        if chats_payload is not None:
+            for q in subscribers:
+                self._enqueue_latest(q, ("chats", chats_payload))
 
     def _chat_summary_locked(self, chat: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -617,7 +1149,11 @@ class EventHub:
             return False
         if self._subagents:
             return False
-        if any(self._is_main_running_locked(c, now_ms) for c in self._chats.values()):
+        if any(
+            c.get("db_running") is True
+            or self._is_main_running_locked(c, now_ms)
+            for c in self._chats.values()
+        ):
             return False
         if self._last_event_mono is not None:
             elapsed_ms = max(0.0, (now_s - self._last_event_mono) * 1000.0)
@@ -637,7 +1173,10 @@ class EventHub:
         for cid in (target_cid, active_cid or ""):
             if cid and cid in self._chats:
                 chat = self._chats[cid]
-                if str(chat.get("state") or "") in ("THINKING", "EXECUTING", "SUBAGENT"):
+                if (
+                    chat.get("db_running") is not True
+                    and str(chat.get("state") or "") in ("THINKING", "EXECUTING", "SUBAGENT")
+                ):
                     chat["state"] = "IDLE"
         return True
 
@@ -682,6 +1221,8 @@ class EventHub:
         state = str(chat.get("state") or "")
         if state not in ("THINKING", "EXECUTING", "SUBAGENT"):
             return False
+        if chat.get("db_running") is True:
+            return True
         age_ms = max(0, now_ms - int(chat.get("updated_ts", 0)))
         if age_ms > MAIN_ACTIVE_TTL_MS:
             return False
@@ -1092,6 +1633,7 @@ class EventHub:
                     popped_sub: dict[str, Any] | None = None
                     if conversation_id:
                         popped_sub = self._subagents.pop(conversation_id, None)
+                        self._db_subagent_ids.discard(conversation_id)
                         pstate["active_children"].discard(conversation_id)
                     pstate["pending_spawns"] = max(0, int(pstate["pending_spawns"]) - 1)
                     pstate["last_sub_ts"] = now_s
@@ -1185,6 +1727,7 @@ class EventHub:
                             ),
                             "updated_ms": now_ms,
                             "updated_mono": now_s,
+                            "last_hook_mono": now_s,
                         }
                         if existing_sub is None or (
                             existing_sub.get("state") != child_state
@@ -1466,6 +2009,7 @@ class EventHub:
                         "model": effective_model,
                         "tier": effective_tier,
                         "updated_ts": now_ms,
+                        "last_hook_ts": now_ms,
                         "context_tokens": effective_ctx,
                         "quota_pct": quota_pct,
                         "events": 1,
@@ -1489,6 +2033,7 @@ class EventHub:
                     existing_chat["model"] = effective_model
                     existing_chat["tier"] = effective_tier
                     existing_chat["updated_ts"] = now_ms
+                    existing_chat["last_hook_ts"] = now_ms
                     existing_chat["context_tokens"] = effective_ctx
                     existing_chat["quota_pct"] = quota_pct
                     existing_chat["events"] += 1
@@ -1612,6 +2157,7 @@ class EventHub:
             return {
                 "ok": True,
                 "app": "project-kestrel",
+                "version": updater.APP_VERSION,
                 "sse_stream": True,
                 "token_lab": True,
                 "toys": True,
@@ -1736,7 +2282,7 @@ class KestrelHTTPServer(http.server.ThreadingHTTPServer):
         run_dir: pathlib.Path | None = None,
     ) -> None:
         self.hub = hub
-        self.run_dir = pathlib.Path(run_dir) if run_dir is not None else RUN_DIR
+        self.run_dir = pathlib.Path(run_dir) if run_dir is not None else _default_run_dir()
         self.engine = engine if engine is not None else TokenLabEngine(run_dir=self.run_dir, toys_dir=TOYS_DIR)
         self.bind_host = str(server_address[0])
         self.remote_mode = bool(remote_mode) or not is_loopback_host(self.bind_host)
@@ -1748,7 +2294,53 @@ class KestrelHTTPServer(http.server.ThreadingHTTPServer):
         else:
             self.pairing_token = read_existing_token(self.run_dir)
         self.pair_limiter = PairRateLimiter()
+        self._pid_file_path: pathlib.Path | None = None
+        self._pid_file_owner: int | None = None
+        self._usage_sig_fn: Any = None
+        self._usage_accepts_window: bool = False
+        self._cache_usage_signature()
         super().__init__(server_address, handler_cls)
+
+    def _cache_usage_signature(self) -> bool:
+        fn = getattr(self.engine, "get_usage", None)
+        if fn is None:
+            self._usage_sig_fn = None
+            self._usage_accepts_window = False
+            return False
+        if inspect.ismethod(fn):
+            sig_key: Any = (fn.__self__, fn.__func__)
+            if (
+                isinstance(self._usage_sig_fn, tuple)
+                and self._usage_sig_fn[0] is sig_key[0]
+                and self._usage_sig_fn[1] is sig_key[1]
+            ):
+                return self._usage_accepts_window
+        else:
+            sig_key = fn
+            if fn is self._usage_sig_fn:
+                return self._usage_accepts_window
+        try:
+            sig = inspect.signature(fn)
+            accepts = "window" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+        except (TypeError, ValueError):
+            accepts = False
+        self._usage_sig_fn = sig_key
+        self._usage_accepts_window = accepts
+        return accepts
+
+    def write_pid_file(self) -> pathlib.Path:
+        port = int(self.server_address[1])
+        self._pid_file_path = _write_pid_file(self.run_dir, self.bind_host, port)
+        self._pid_file_owner = os.getpid()
+        return self._pid_file_path
+
+    def server_close(self) -> None:
+        _remove_pid_file(self._pid_file_path, self._pid_file_owner)
+        self._pid_file_path = None
+        self._pid_file_owner = None
+        super().server_close()
 
 
 class TelemetryHandler(http.server.BaseHTTPRequestHandler):
@@ -1815,23 +2407,116 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
         show_snippets = cookies.get(SNIPPETS_COOKIE) == "1"
         return remote, show_snippets
 
-    def _guard(self, method: str, path: str) -> bool:
-        """Enforce Host allowlist, same-origin CSRF checks, and remote auth."""
+    def _is_strict_loopback_request(self) -> bool:
+        addr = getattr(self, "client_address", None)
+        peer_ip = str(addr[0]).strip() if isinstance(addr, tuple) and addr else ""
+        if not is_loopback_ip(peer_ip):
+            return False
+        header_keys = {k.lower() for k in self.headers.keys()}
+        return not any(h.lower() in header_keys for h in REMOTE_HEADERS)
+
+    def _drain_request_body(self, max_bytes: int = 65536) -> None:
+        """Drain small unread request bodies before early error responses to avoid resets."""
+        te = str(self.headers.get("Transfer-Encoding") or "").strip().lower()
+        if te:
+            self.close_connection = True
+            return
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            return
+        try:
+            length = int(raw_length)
+        except ValueError:
+            self.close_connection = True
+            return
+        if length == 0:
+            return
+        if length < 0 or length > max_bytes:
+            self.close_connection = True
+            return
+        remaining = length
+        try:
+            while remaining > 0:
+                chunk = self.rfile.read(min(8192, remaining))
+                if not chunk:
+                    self.close_connection = True
+                    return
+                remaining -= len(chunk)
+        except OSError:
+            self.close_connection = True
+
+    def _reject_early_json(
+        self,
+        status: int,
+        data: dict[str, Any],
+        extra_headers: dict[str, str] | list[tuple[str, str]] | None = None,
+    ) -> None:
+        self._drain_request_body()
+        self._send_json(status, data, extra_headers=extra_headers)
+
+    def _guard_strict_loopback_post(self, path: str) -> bool:
         host_hdr = str(self.headers.get("Host") or "").strip()
         bind_port = int(self.server.server_address[1])
         if not is_allowed_host(host_hdr, self.server.bind_host, bind_port, self.server.allowed_hosts):
-            self._send_json(421, {"ok": False, "error": "Invalid Host header."})
+            self._reject_early_json(421, {"ok": False, "error": "Invalid Host header."})
             return False
 
         sec_fetch = str(self.headers.get("Sec-Fetch-Site") or "").strip().lower()
         if sec_fetch == "cross-site":
-            self._send_json(403, {"ok": False, "error": "Cross-site requests forbidden."})
+            self._reject_early_json(403, {"ok": False, "error": "Cross-site requests forbidden."})
             return False
 
         origin = self.headers.get("Origin")
         is_https = is_https_request(self.headers)
         if origin is not None and not is_same_origin(origin, host_hdr, is_https=is_https):
-            self._send_json(403, {"ok": False, "error": "Cross-origin requests forbidden."})
+            self._reject_early_json(403, {"ok": False, "error": "Cross-origin requests forbidden."})
+            return False
+
+        if not self._is_strict_loopback_request():
+            self._reject_early_json(403, {"ok": False, "error": "Endpoint restricted to direct loopback requests."})
+            return False
+
+        authed, used_bearer = self._is_authenticated(path)
+        has_bearer = bool(extract_bearer_token(self.headers))
+        if has_bearer and not used_bearer:
+            self._reject_early_json(
+                401,
+                {"ok": False, "error": "Unauthorized. Invalid pairing token."},
+                extra_headers=[("WWW-Authenticate", 'Bearer realm="kestrel"')],
+            )
+            return False
+
+        if self.server.remote_mode and not authed:
+            self._reject_early_json(
+                401,
+                {"ok": False, "error": "Unauthorized. Pair this device via kestrel.py pair."},
+                extra_headers=[("WWW-Authenticate", 'Bearer realm="kestrel"')],
+            )
+            return False
+
+        if origin is None and not used_bearer:
+            self._reject_early_json(403, {"ok": False, "error": "POST requires same-origin Origin or Bearer token."})
+            return False
+
+        return True
+
+    def _guard(self, method: str, path: str) -> bool:
+        """Enforce Host allowlist, same-origin CSRF checks, and remote auth."""
+        host_hdr = str(self.headers.get("Host") or "").strip()
+        bind_port = int(self.server.server_address[1])
+        if not is_allowed_host(host_hdr, self.server.bind_host, bind_port, self.server.allowed_hosts):
+            self._reject_early_json(421, {"ok": False, "error": "Invalid Host header."})
+            return False
+
+        sec_fetch = str(self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec_fetch == "cross-site":
+            self._reject_early_json(403, {"ok": False, "error": "Cross-site requests forbidden."})
+            return False
+
+        origin = self.headers.get("Origin")
+        is_https = is_https_request(self.headers)
+        if origin is not None and not is_same_origin(origin, host_hdr, is_https=is_https):
+            self._reject_early_json(403, {"ok": False, "error": "Cross-origin requests forbidden."})
             return False
 
         if not self.server.remote_mode:
@@ -1842,7 +2527,7 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             return True
 
         if not authed:
-            self._send_json(
+            self._reject_early_json(
                 401,
                 {"ok": False, "error": "Unauthorized. Pair this device via kestrel.py pair."},
                 extra_headers=[("WWW-Authenticate", 'Bearer realm="kestrel"')],
@@ -1850,7 +2535,7 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             return False
 
         if method == "POST" and origin is None and not used_bearer:
-            self._send_json(403, {"ok": False, "error": "POST requires same-origin Origin or Bearer token."})
+            self._reject_early_json(403, {"ok": False, "error": "POST requires same-origin Origin or Bearer token."})
             return False
 
         return True
@@ -1899,18 +2584,23 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
     def _read_json_body(self, max_bytes: int = MAX_BODY_BYTES) -> dict[str, Any] | None:
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
+            self._drain_request_body()
             self._send_json(400, {"ok": False, "error": "Missing Content-Length header."})
             return None
         try:
             length = int(raw_length)
         except ValueError:
+            self.close_connection = True
             self._send_json(400, {"ok": False, "error": "Invalid Content-Length header."})
             return None
 
         if length <= 0:
+            if length < 0:
+                self.close_connection = True
             self._send_json(400, {"ok": False, "error": "Empty request body."})
             return None
         if length > max_bytes:
+            self._drain_request_body()
             self._send_json(
                 413,
                 {"ok": False, "error": f"Payload exceeds {max_bytes} byte limit."},
@@ -1973,6 +2663,7 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
                 if not authed:
                     self._send_json(200, {"ok": True})
                     return
+            self.server.hub.refresh_local_chats()
             self._send_json(200, self.server.hub.health())
             return
         if path in ("/pair", "/stream", "/chats") or path.startswith("/api/"):
@@ -2029,6 +2720,7 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
                 if not authed:
                     self._send_json(200, {"ok": True})
                     return
+            self.server.hub.refresh_local_chats()
             self._send_json(200, self.server.hub.health())
             return
         if path == "/chats":
@@ -2041,12 +2733,20 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/api/usage":
             conv_id = (qs.get("conversation") or [None])[0]
-            data = self.server.engine.get_usage(conversation_id=conv_id)
+            window = (qs.get("window") or ["7d"])[0] or "7d"
+            if self.server._cache_usage_signature():
+                data = self.server.engine.get_usage(conversation_id=conv_id, window=window)
+            else:
+                data = self.server.engine.get_usage(conversation_id=conv_id)
             if conv_id and not data.get("ok", True):
                 self._send_json(404, data)
                 return
             remote, show_snippets = self._redaction_flags()
             self._send_json(200, redact_payload(data, remote, show_snippets))
+            return
+        if path == "/api/update":
+            force_flag = (qs.get("force") or ["0"])[0].strip().lower() in ("1", "true", "yes")
+            self._send_json(200, updater.check_for_update(self.server.run_dir, force=force_flag))
             return
         if path == "/api/models":
             self._send_json(200, model_catalog.as_public_dict())
@@ -2105,6 +2805,62 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/shutdown":
+            if not self._guard_strict_loopback_post(path):
+                return
+            self._drain_request_body()
+            self._send_json(200, {"ok": True, "stopping": True})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+
+        if path == "/api/update":
+            if not self._guard_strict_loopback_post(path):
+                return
+            payload = self._read_json_body()
+            if payload is None:
+                return
+            if not isinstance(payload, dict):
+                self._send_json(400, {"ok": False, "error": "Expected JSON object."})
+                return
+            action = str(payload.get("action") or "").strip().lower()
+            if action == "check":
+                res = updater.check_for_update(
+                    self.server.run_dir,
+                    force=bool(payload.get("force", True)),
+                )
+                self._send_json(200, res)
+                return
+            if action == "apply":
+                raw_tag = payload.get("tag_name")
+                if raw_tag is None:
+                    raw_tag = payload.get("target_tag")
+                target_tag = str(raw_tag) if raw_tag is not None else None
+                res = updater.apply_update(
+                    self.server.run_dir,
+                    target_tag=target_tag,
+                    allow_self_swap_helper=bool(payload.get("allow_self_swap_helper", False)),
+                )
+                if res.get("ok"):
+                    status_code = 200
+                elif res.get("status") in ("blocked_dirty_git", "busy"):
+                    status_code = 409
+                elif res.get("status") in (
+                    "checksum_mismatch",
+                    "invalid_archive",
+                    "invalid_tag",
+                    "missing_checksums",
+                    "missing_asset",
+                    "disallowed_url",
+                    "disabled",
+                ):
+                    status_code = 422
+                else:
+                    status_code = 502
+                self._send_json(status_code, res)
+                return
+            self._send_json(400, {"ok": False, "error": "Expected action 'check' or 'apply'."})
+            return
+
         if not self._guard("POST", path):
             return
 
@@ -2464,12 +3220,18 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(init_frame)
             self.wfile.flush()
 
+            last_write_mono = time.monotonic()
+            poll_timeout = min(DISCOVERY_TTL_S, HEARTBEAT_SECONDS)
             while True:
                 try:
-                    msg = q.get(timeout=HEARTBEAT_SECONDS)
+                    msg = q.get(timeout=poll_timeout)
                 except queue.Empty:
-                    self.wfile.write(b": heartbeat\n\n")
-                    self.wfile.flush()
+                    self.server.hub.refresh_local_chats()
+                    now_mono = time.monotonic()
+                    if (now_mono - last_write_mono) >= HEARTBEAT_SECONDS:
+                        self.wfile.write(b": heartbeat\n\n")
+                        self.wfile.flush()
+                        last_write_mono = now_mono
                     continue
 
                 if msg is None:
@@ -2484,6 +3246,7 @@ class TelemetryHandler(http.server.BaseHTTPRequestHandler):
                     frame = f"event: {event_name}\ndata: {encoded}\n\n"
                 self.wfile.write(frame.encode("utf-8"))
                 self.wfile.flush()
+                last_write_mono = time.monotonic()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass
         finally:
@@ -2534,6 +3297,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def _run_self_test() -> int:
     import urllib.request
 
+    global discover_local_chats
+    orig_discover = discover_local_chats
+    discover_local_chats = lambda limit=DISCOVERY_LIMIT: []  # noqa: E731
     hub = EventHub(discover_on_init=False, chats_emit_interval_s=0.08)
     init_health = hub.health()
     assert init_health["last_event_ts"] is None, f"expected None last_event_ts, got {init_health['last_event_ts']}"
@@ -3073,6 +3839,7 @@ def _run_self_test() -> int:
         print("[server] self-test ok (favicon, throttled chats, agents contract, subagent lifecycle, freshness, complete hold, token_lab, toys, dyad)")
         return 0
     finally:
+        discover_local_chats = orig_discover
         if q is not None:
             hub.unsubscribe(q)
         hub.close()
@@ -3115,6 +3882,7 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGINT, request_shutdown)
     signal.signal(signal.SIGTERM, request_shutdown)
 
+    server.write_pid_file()
     url = f"http://{args.host}:{args.port}"
     mode_tag = "remote=on" if server.remote_mode else "remote=off"
     print(

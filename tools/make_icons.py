@@ -7,6 +7,7 @@ kestrel wing chevron telemetry glyph, cyan #00b4cc reticle core):
   - app/icons/icon-512.png (512x512, any)
   - app/icons/icon-maskable-512.png (512x512, maskable safe-zone padded)
   - app/icons/apple-touch-icon-180.png (180x180)
+  - app/icons/kestrel.ico (multi-res PNG-in-ICO: 16, 32, 48, 256)
 """
 
 from __future__ import annotations
@@ -264,6 +265,37 @@ def _encode_png_rgb(width: int, height: int, scanlines: bytes) -> bytes:
     return sig + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", idat) + _png_chunk(b"IEND", b"")
 
 
+def _encode_ico(frames: list[tuple[int, bytes]]) -> bytes:
+    """Encode PNG payloads into a multi-resolution PNG-in-ICO container."""
+    if not frames:
+        raise ValueError("ICO requires at least one frame")
+    count = len(frames)
+    header = struct.pack("<HHH", 0, 1, count)
+    entries = bytearray()
+    payloads = bytearray()
+    offset = 6 + 16 * count
+    for size, png_data in frames:
+        if size <= 0 or size > 256:
+            raise ValueError(f"ICO frame size out of range (1..256): {size}")
+        dim_byte = 0 if size == 256 else size
+        entries.extend(
+            struct.pack(
+                "<BBBBHHII",
+                dim_byte,
+                dim_byte,
+                0,
+                0,
+                1,
+                32,
+                len(png_data),
+                offset,
+            )
+        )
+        payloads.extend(png_data)
+        offset += len(png_data)
+    return header + bytes(entries) + bytes(payloads)
+
+
 def main() -> int:
     ICONS_DIR.mkdir(parents=True, exist_ok=True)
     specs = [
@@ -277,6 +309,14 @@ def main() -> int:
         data = _render_icon(size, maskable=maskable)
         out_path.write_bytes(data)
         print(f"wrote {out_path.relative_to(REPO_ROOT)} ({size}x{size}, {len(data)} bytes)")
+
+    ico_sizes = (16, 32, 48, 256)
+    ico_frames = [(size, _render_icon(size, maskable=False)) for size in ico_sizes]
+    ico_data = _encode_ico(ico_frames)
+    ico_path = ICONS_DIR / "kestrel.ico"
+    ico_path.write_bytes(ico_data)
+    sizes_label = ",".join(str(s) for s in ico_sizes)
+    print(f"wrote {ico_path.relative_to(REPO_ROOT)} ({sizes_label}, {len(ico_data)} bytes)")
     return 0
 
 

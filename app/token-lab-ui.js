@@ -42,6 +42,8 @@
   );
   const DEFAULT_TOY_HREF = "/toys/merkaba-chladni.html";
   const REFRESH_INTERVAL_MS = 15000;
+  const COHORT_WINDOW_KEY = "kestrel.cohortWindow";
+  const VALID_COHORT_WINDOWS = ["24h", "7d", "30d", "all"];
   const TOY_N = 280;
   const LISSAJOUS_SEGS = 96;
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -107,6 +109,9 @@
     quickConnectManual: false,
     hasLiveData: false,
     quickConnectRendered: false,
+    cohortWindow: loadCohortWindow(),
+    applyingUpdate: false,
+    updateInfo: null,
     filters: {
       query: "",
       gate: "ALL",
@@ -115,6 +120,7 @@
     },
     loadingUsage: false,
     loadingQuota: false,
+    usageReqSeq: 0,
     lastRefreshTs: 0,
     refreshTimer: null,
     healthChecked: false,
@@ -505,6 +511,341 @@
   ];
   const QUICK_CONNECT_PROXY_CMD = "python3 app/kestrel.py proxy --listen 127.0.0.1:4243 --upstream https://api.openai.com";
 
+  function loadCohortWindow() {
+    try {
+      const saved = window.localStorage && window.localStorage.getItem(COHORT_WINDOW_KEY);
+      if (saved && VALID_COHORT_WINDOWS.includes(saved)) return saved;
+    } catch (_) {}
+    return "7d";
+  }
+
+  function saveCohortWindow(win) {
+    if (!VALID_COHORT_WINDOWS.includes(win)) return;
+    try {
+      if (window.localStorage) window.localStorage.setItem(COHORT_WINDOW_KEY, win);
+    } catch (_) {}
+  }
+
+  function formatCohortBadgeText(win, totalConvs, allTimeConvs) {
+    const key = VALID_COHORT_WINDOWS.includes(win) ? win : "7d";
+    const labels = {
+      "24h": "24H COHORT",
+      "7d": "7D COHORT",
+      "30d": "30D COHORT",
+      "all": "ALL-TIME"
+    };
+    const base = labels[key] || "7D COHORT";
+    const allN = Number(allTimeConvs);
+    const totalN = Number(totalConvs);
+    if (Number.isFinite(allN) && allN > 0 && Number.isFinite(totalN) && allN !== totalN && key !== "all") {
+      return `${base} · ${formatInt(totalN)}/${formatInt(allN)} ALL-TIME`;
+    }
+    return base;
+  }
+
+  function syncCohortWindowUI() {
+    const activeWin = VALID_COHORT_WINDOWS.includes(state.cohortWindow) ? state.cohortWindow : "7d";
+    const bar = $("tlCohortWindowBar");
+    if (bar) {
+      const btns = bar.querySelectorAll(".tl-win-btn[data-window]");
+      btns.forEach((btn) => {
+        const isActive = btn.dataset.window === activeWin;
+        btn.classList.toggle("is-active", isActive);
+        btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+      });
+    }
+    const badge = $("tlCohortBadge");
+    if (badge) {
+      const u = state.usage || {};
+      const shownWin = u.window && VALID_COHORT_WINDOWS.includes(u.window) ? u.window : activeWin;
+      badge.textContent = formatCohortBadgeText(shownWin, u.total_conversations, u.all_time_conversations);
+    }
+  }
+
+  function isSafeHttpsUrl(url) {
+    if (typeof url !== "string") return false;
+    try {
+      const parsed = new URL(url.trim());
+      return parsed.protocol === "https:";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  const UPDATE_APPLY_TIMEOUT_MS = 45000;
+
+  function setUpdateBadgeTooltips(badge, verEl, statusEl, verDetail, statusDetail) {
+    const cleanVer = String(verDetail || "").trim();
+    const cleanStatus = String(statusDetail || "").trim();
+    const full = cleanVer && cleanStatus && cleanVer !== cleanStatus
+      ? `${cleanVer} — ${cleanStatus}`
+      : (cleanStatus || cleanVer || "Project Kestrel update status");
+    if (verEl && cleanVer) verEl.title = cleanVer;
+    if (statusEl && cleanStatus) statusEl.title = cleanStatus;
+    if (badge) {
+      badge.title = full;
+      badge.setAttribute("aria-label", full);
+    }
+  }
+
+  function applyUpdateBadgeState(kind, opts = {}) {
+    const badge = $("hudUpdateBadge");
+    const verEl = $("hudUpdateVer");
+    const statusEl = $("hudUpdateStatus");
+    const verLabel = verEl ? (verEl.textContent || "UPD") : "UPD";
+    const latestTag = opts.version
+      ? "v" + String(opts.version).replace(/^v/i, "")
+      : (state.updateInfo && state.updateInfo.latest_version
+          ? "v" + String(state.updateInfo.latest_version).replace(/^v/i, "")
+          : "");
+    const verDetail = opts.verDetail || (latestTag ? `Update ${latestTag} available` : verLabel);
+
+    const MAP = {
+      idle: { hidden: true, label: "IDLE", tone: "", detail: "Update check idle" },
+      checking: { hidden: true, label: "CHECKING", tone: "info", detail: "Checking for Project Kestrel updates…" },
+      up_to_date: {
+        hidden: true,
+        label: "CURRENT",
+        tone: "ok",
+        detail: latestTag ? `Project Kestrel is current (${latestTag})` : "Project Kestrel is up to date"
+      },
+      update_available: {
+        hidden: false,
+        hideStatus: true,
+        label: "UPDATE",
+        tone: "info",
+        detail: latestTag ? `Project Kestrel ${latestTag} available` : "Project Kestrel update available"
+      },
+      applying: {
+        hidden: false,
+        label: "VERIFY SHA256",
+        tone: "info",
+        detail: "Downloading release and verifying SHA-256 checksum…"
+      },
+      verifying: {
+        hidden: false,
+        label: "VERIFY SHA256",
+        tone: "info",
+        detail: "Verifying release SHA-256 checksum before install…"
+      },
+      updated: {
+        hidden: false,
+        label: "RELOAD READY",
+        tone: "ok",
+        detail: latestTag
+          ? `Update ${latestTag} verified and installed — reload window to activate`
+          : "Update verified and installed — reload window to activate"
+      },
+      blocked_dirty_git: {
+        hidden: false,
+        label: "GIT DIRTY",
+        tone: "warn",
+        detail: opts.detail || "Auto-update blocked: working tree has uncommitted git changes"
+      },
+      error: {
+        hidden: false,
+        label: opts.label || "UPD ERR",
+        tone: opts.tone || "danger",
+        detail: opts.detail || "Update failed"
+      }
+    };
+
+    const spec = MAP[kind] || MAP.error;
+    const statusText = opts.label || spec.label;
+    const statusDetail = opts.detail || spec.detail;
+    const tone = opts.tone || spec.tone;
+
+    if (badge) badge.hidden = Boolean(spec.hidden);
+    if (verEl && opts.verText) verEl.textContent = opts.verText;
+    if (statusEl) {
+      if (spec.hideStatus) {
+        statusEl.hidden = true;
+        statusEl.textContent = "";
+        delete statusEl.dataset.tone;
+      } else {
+        statusEl.hidden = Boolean(spec.hidden);
+        statusEl.textContent = statusText;
+        if (tone) statusEl.dataset.tone = tone;
+        else delete statusEl.dataset.tone;
+      }
+    }
+    setUpdateBadgeTooltips(badge, verEl, statusEl, verDetail, statusDetail);
+  }
+
+  async function checkForAppUpdate() {
+    if (typeof window === "undefined" || window.location.protocol === "file:") return;
+    const badge = $("hudUpdateBadge");
+    const verEl = $("hudUpdateVer");
+    const applyBtn = $("hudUpdateApplyBtn");
+    const relLink = $("hudUpdateReleaseLink");
+    if (!badge) return;
+
+    applyUpdateBadgeState("checking");
+
+    let data = null;
+    try {
+      data = await fetchJson("/api/update", 5000);
+    } catch (_) {
+      applyUpdateBadgeState("idle");
+      return;
+    }
+
+    if (!data || data.disabled === true || data.update_available !== true) {
+      applyUpdateBadgeState("up_to_date", { version: data && (data.current_version || data.latest_version) });
+      return;
+    }
+
+    state.updateInfo = data;
+    const latestTag = data.latest_version
+      ? "v" + String(data.latest_version).replace(/^v/i, "")
+      : "";
+    const verText = latestTag ? "UPD " + latestTag : "UPD";
+    const verDetail = latestTag
+      ? `Project Kestrel ${latestTag} available (auto-apply ${data.can_auto_apply === true ? "ready" : "via release page"})`
+      : "Project Kestrel update available";
+    applyUpdateBadgeState("update_available", {
+      version: data.latest_version,
+      verText,
+      verDetail,
+      detail: verDetail
+    });
+    if (verEl) verEl.textContent = verText;
+
+    if (data.can_auto_apply === true) {
+      if (applyBtn) {
+        applyBtn.hidden = false;
+        applyBtn.disabled = false;
+        applyBtn.textContent = "APPLY";
+        applyBtn.title = latestTag ? `Download, verify SHA-256, and apply ${latestTag}` : "Download, verify SHA-256, and apply update";
+        delete applyBtn.dataset.reload;
+      }
+      if (relLink) relLink.hidden = true;
+    } else {
+      if (applyBtn) applyBtn.hidden = true;
+      if (relLink) {
+        if (isSafeHttpsUrl(data.release_url)) {
+          relLink.href = data.release_url.trim();
+          relLink.target = "_blank";
+          relLink.rel = "noopener noreferrer";
+          relLink.title = latestTag ? `Open release notes for ${latestTag}` : "Open GitHub release page";
+          relLink.hidden = false;
+        } else {
+          relLink.hidden = true;
+        }
+      }
+    }
+  }
+
+  async function applyAppUpdate() {
+    const applyBtn = $("hudUpdateApplyBtn");
+    const relLink = $("hudUpdateReleaseLink");
+    if (!applyBtn) return;
+
+    if (applyBtn.dataset.reload === "1") {
+      window.location.reload();
+      return;
+    }
+    if (state.applyingUpdate) return;
+
+    state.applyingUpdate = true;
+    applyBtn.disabled = true;
+    applyUpdateBadgeState("verifying");
+
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timeoutId = controller
+      ? setTimeout(() => controller.abort(), UPDATE_APPLY_TIMEOUT_MS)
+      : null;
+
+    try {
+      const fetchOpts = {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "apply" })
+      };
+      if (controller) fetchOpts.signal = controller.signal;
+      const res = await fetch("/api/update", fetchOpts);
+      const payload = await res.json().catch(() => ({}));
+      const rawMsg = String(payload.message || payload.error || "").trim();
+      const errCode = String(payload.error || "").toLowerCase();
+      if (res.ok) {
+        applyUpdateBadgeState("updated");
+        applyBtn.textContent = "RELOAD";
+        applyBtn.dataset.reload = "1";
+        applyBtn.title = "Reload Kestrel to activate the verified update";
+        applyBtn.disabled = false;
+      } else if (res.status === 409 && (errCode === "busy" || errCode === "update_in_progress" || (errCode !== "blocked_dirty_git" && /busy|in[_\s]progress/i.test(rawMsg)))) {
+        applyUpdateBadgeState("error", {
+          label: "UPD BUSY",
+          tone: "warn",
+          detail: rawMsg || "Another update operation is already in progress (HTTP 409)"
+        });
+        applyBtn.hidden = false;
+        applyBtn.disabled = false;
+      } else if (res.status === 409 || errCode === "blocked_dirty_git") {
+        applyUpdateBadgeState("blocked_dirty_git", {
+          detail: rawMsg || "Auto-update blocked: working tree has uncommitted git changes"
+        });
+        applyBtn.hidden = true;
+        applyBtn.disabled = false;
+        if (relLink && state.updateInfo && isSafeHttpsUrl(state.updateInfo.release_url)) {
+          relLink.href = state.updateInfo.release_url.trim();
+          relLink.target = "_blank";
+          relLink.rel = "noopener noreferrer";
+          relLink.hidden = false;
+        }
+      } else if (res.status === 403) {
+        applyUpdateBadgeState("error", {
+          label: "LOCALHOST ONLY",
+          tone: "danger",
+          detail: rawMsg || "Update apply is restricted to localhost requests (HTTP 403)"
+        });
+        applyBtn.disabled = false;
+      } else if (res.status === 422) {
+        applyUpdateBadgeState("error", {
+          label: "UPD INVALID",
+          tone: "danger",
+          detail: rawMsg || "Update manifest or SHA-256 verification failed (HTTP 422)"
+        });
+        applyBtn.disabled = false;
+      } else if (res.status === 502) {
+        applyUpdateBadgeState("error", {
+          label: "UPD ERR 502",
+          tone: "danger",
+          detail: rawMsg || "Upstream release download or verification failed (HTTP 502)"
+        });
+        applyBtn.disabled = false;
+      } else {
+        applyUpdateBadgeState("error", {
+          label: "UPD ERR",
+          tone: "danger",
+          detail: rawMsg || `Update failed with HTTP ${res.status}`
+        });
+        applyBtn.disabled = false;
+      }
+    } catch (err) {
+      const isAbort = Boolean(err && (err.name === "AbortError" || /abort/i.test(String(err.message || ""))));
+      if (isAbort) {
+        applyUpdateBadgeState("error", {
+          label: "UPD TIMEOUT",
+          tone: "danger",
+          detail: `Update request timed out after ${Math.round(UPDATE_APPLY_TIMEOUT_MS / 1000)}s — retry or open release page`
+        });
+      } else {
+        const msg = err && err.message ? String(err.message) : "Network error while applying update";
+        applyUpdateBadgeState("error", {
+          label: "UPD ERR",
+          tone: "danger",
+          detail: `Update failed: ${msg}`
+        });
+      }
+      applyBtn.disabled = false;
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      state.applyingUpdate = false;
+    }
+  }
+
   function isDemoDismissed() {
     try {
       return window.localStorage && window.localStorage.getItem(DEMO_DISMISSED_KEY) === "1";
@@ -623,6 +964,8 @@
       host_name: DEMO_HOST,
       generated: nowIso,
       simulated_preview: true,
+      window: state.cohortWindow,
+      all_time_conversations: 6,
       total_conversations: 6,
       total_calls: 42,
       total_tokens: 348600,
@@ -636,9 +979,10 @@
         lock_breaches_total: 0,
         glide_path: {
           mode: "AFTERBURNER",
-          delta_g: 0.24,
-          quota_used_pct: 38.4,
-          hours_to_reset: 18.5
+          delta_g: -0.24,
+          quota_used_pct: 32.0,
+          target_burn_pct: 56.0,
+          hours_to_reset: 10.6
         },
         tier_compliance: {
           neon_shard_flights: 3,
@@ -949,20 +1293,25 @@
       statusBadge.className = "tl-badge is-info";
     }
 
+    const reqSeq = ++state.usageReqSeq;
+    const reqWindow = state.cohortWindow;
     state.loadingUsage = true;
     state.loadingQuota = true;
 
     const [usageRes, quotaRes] = await Promise.allSettled([
-      fetchJson("/api/usage", 8000),
+      fetchJson("/api/usage?window=" + encodeURIComponent(reqWindow), 8000),
       fetchJson("/api/quota", 6000)
     ]);
+
+    if (reqSeq !== state.usageReqSeq) return;
 
     state.loadingUsage = false;
     state.loadingQuota = false;
 
     const usageOk = usageRes.status === "fulfilled" && usageRes.value;
     const quotaOk = quotaRes.status === "fulfilled" && quotaRes.value;
-    const liveHasData = usageOk && !isLiveUsageEmpty(usageRes.value);
+    const hasAllTime = usageOk && safeNum(usageRes.value.all_time_conversations, 0) > 0;
+    const liveHasData = usageOk && (!isLiveUsageEmpty(usageRes.value) || hasAllTime);
 
     if (liveHasData) {
       state.hasLiveData = true;
@@ -1067,7 +1416,10 @@
 
   function extractRubric(usage) {
     const r = (usage && usage.rubric_v2) || {};
-    const glide = r.glide_path || r.glide || {};
+    const gp = r.glide_path || r.glide || {};
+    const rawDeltaG = safeNum(gp.delta_g ?? r.delta_g, 0);
+    const normDeltaG = Math.abs(rawDeltaG) > 1.0 ? rawDeltaG / 100.0 : rawDeltaG;
+    const deltaG = Math.max(-1.0, Math.min(1.0, normDeltaG));
     const tier = r.tier_compliance || r.compliance || r.tiers || {};
     const flags = r.anti_cobra_flags || r.flags || r.anti_cobra || {};
     return {
@@ -1078,10 +1430,10 @@
       leanRate: safeNum(r.lean_call_rate_pct ?? r.lean_rate_pct ?? 0),
       lock24h: safeNum(r.lock_breaches_24h ?? r.breaches_24h ?? 0),
       lockTotal: safeNum(r.lock_breaches_total ?? r.breaches_total ?? 0),
-      mode: String(glide.mode ?? r.glide_mode ?? r.delta_g_mode ?? "CRUISE").toUpperCase(),
-      deltaG: safeNum(glide.delta_g ?? r.delta_g ?? 0),
-      quotaUsedPct: safeNum(glide.quota_used_pct ?? r.quota_used_pct ?? 0),
-      hoursToReset: safeNum(glide.hours_to_reset ?? r.hours_to_reset ?? 0),
+      mode: String(gp.mode ?? r.glide_mode ?? r.delta_g_mode ?? "CRUISE").toUpperCase(),
+      deltaG,
+      quotaUsedPct: safeNum(gp.quota_used_pct ?? r.quota_used_pct ?? 0),
+      hoursToReset: safeNum(gp.hours_to_reset ?? r.hours_to_reset ?? 0),
       neonFlights: safeNum(tier.neon_shard_flights ?? r.neon_shard_flights ?? 0),
       heliumFlights: safeNum(tier.helium_leaf_flights ?? r.helium_leaf_flights ?? 0),
       depth2Pct: safeNum(tier.depth2_compliant_pct ?? r.depth2_compliant_pct ?? 0),
@@ -1214,7 +1566,7 @@
         ticks += `<line x1="${(cx + rIn * Math.cos(rad)).toFixed(2)}" y1="${(cy + rIn * Math.sin(rad)).toFixed(2)}" x2="${(cx + r * Math.cos(rad)).toFixed(2)}" y2="${(cy + r * Math.sin(rad)).toFixed(2)}" stroke="${i === 0 ? "var(--text-main)" : "var(--line-mid)"}" stroke-width="${major ? 1.15 : 0.7}" />`;
       }
       const baseArc = svgArcPath(cx, cy, r, -70, 70);
-      const cruiseArc = svgArcPath(cx, cy, r - 2.5, -21, 21);
+      const cruiseArc = svgArcPath(cx, cy, r - 2.5, -10.5, 10.5);
       glideEl.innerHTML = `
         <path d="${baseArc}" fill="none" stroke="var(--line-quiet)" stroke-width="2" />
         <path d="${cruiseArc}" fill="none" stroke="var(--tl-ok)" stroke-opacity="0.72" stroke-width="3" />
@@ -1356,7 +1708,7 @@
       } else {
         g.current = g.target;
       }
-      const deg = Math.max(-70, Math.min(70, (g.current / 0.5) * 70));
+      const deg = Math.max(-70, Math.min(70, g.current * 70));
       g.needle.setAttribute("transform", `rotate(${deg.toFixed(1)} ${g.cx} ${g.cy})`);
     }
     if (dialEls.triad) {
@@ -1427,6 +1779,7 @@
   // ---------------------------------------------------------------------------
   function renderOverview() {
     initStaticDials();
+    syncCohortWindowUI();
     const u = state.usage || {};
     const nodes = Array.isArray(u.nodes) ? u.nodes : [];
     const activeNodes = nodes.filter((n) => String(n.status || "").toLowerCase() !== "offline").length || nodes.length;
@@ -1496,7 +1849,7 @@
       dialEls.tokens && (dialEls.tokens.target = Math.min(1, Math.log10(Math.max(1, totalTokens)) / 8));
       dialEls.nodes && (dialEls.nodes.target = Math.min(1, activeNodes / Math.max(1, nodes.length || 4)));
       dialEls.rubric && (dialEls.rubric.target = Math.max(0, Math.min(1, rb.score / 100)));
-      dialEls.glide && (dialEls.glide.target = Math.max(-0.5, Math.min(0.5, rb.deltaG)));
+      dialEls.glide && (dialEls.glide.target = Math.max(-1.0, Math.min(1.0, rb.deltaG)));
       if (dialEls.triad) {
         dialEls.triad.targ[0] = state.rubricSnapshot.depth2Ratio;
         dialEls.triad.targ[1] = state.rubricSnapshot.neonRatio;
@@ -1519,8 +1872,10 @@
     }
     const glideMarker = $("tlGlideMarker");
     if (glideMarker) {
-      const markerPos = Math.max(2, Math.min(98, 50 + rb.deltaG * 40));
+      const markerPos = Math.max(2, Math.min(98, 50 + rb.deltaG * 50));
       glideMarker.style.left = `${markerPos}%`;
+      const dgStr = `${rb.deltaG >= 0 ? "+" : ""}${rb.deltaG.toFixed(2)}`;
+      glideMarker.title = `24H ΔG ${dgStr} · ${rb.mode} (CRUISE ±0.15, range -1.00..+1.00)`;
     }
     registerCounterTarget("tlDeltaG", rb.deltaG, (v) => (v >= 0 ? "+" : "") + v.toFixed(2), () => false);
     registerCounterTarget("tlQuotaUsed", rb.quotaUsedPct, (v) => formatPct(v), () => false);
@@ -2468,7 +2823,7 @@
     const damp = Math.exp(-2.6 * dt);
     const drive = toy.drive;
     const pol = toy.polarity;
-    const dg = state.rubricSnapshot.deltaG;
+    const dg = Math.max(-1.0, Math.min(1.0, safeNum(state.rubricSnapshot.deltaG, 0)));
     toy.impulseAmp *= Math.exp(-3.4 * dt);
     if (toy.shockAlpha > 0.01) {
       toy.shockR += dt * 0.72;
@@ -2478,7 +2833,7 @@
     }
 
     if (toy.mode === "swarm") {
-      const orbR = 0.22 + Math.min(0.14, Math.abs(dg) * 0.2);
+      const orbR = 0.22 + Math.min(0.14, Math.abs(dg) * 0.14);
       const ax1 = 0.5 + Math.cos(phase * 0.55) * orbR;
       const ay1 = 0.5 + Math.sin(phase * 0.55) * orbR * 0.72;
       const ax2 = 0.5 - Math.cos(phase * 0.55) * orbR;
@@ -2639,8 +2994,8 @@
       ctx.globalAlpha = 1;
     } else if (toy.mode === "swarm") {
       // Draw faint dipole markers
-      const dg = state.rubricSnapshot.deltaG;
-      const orbR = 0.22 + Math.min(0.14, Math.abs(dg) * 0.2);
+      const dg = Math.max(-1.0, Math.min(1.0, safeNum(state.rubricSnapshot.deltaG, 0)));
+      const orbR = 0.22 + Math.min(0.14, Math.abs(dg) * 0.14);
       const ax1 = (0.5 + Math.cos(phase * 0.55) * orbR) * w;
       const ay1 = (0.5 + Math.sin(phase * 0.55) * orbR * 0.72) * h;
       const ax2 = (0.5 - Math.cos(phase * 0.55) * orbR) * w;
@@ -2731,7 +3086,8 @@
     const mode = state.rubricSnapshot.mode;
     const a = mode === "AFTERBURNER" ? 4 : (mode === "CONSERVE" ? 2 : 3);
     const b = mode === "AFTERBURNER" ? 3 : (mode === "CONSERVE" ? 1 : 2);
-    const delta = phase * 0.65 + state.rubricSnapshot.deltaG * 3.1;
+    const dg = Math.max(-1.0, Math.min(1.0, safeNum(state.rubricSnapshot.deltaG, 0)));
+    const delta = phase * 0.65 + dg * 3.1;
     const rx = w * 0.38;
     const ry = h * 0.36;
 
@@ -3257,6 +3613,28 @@
     $("deckFlipBtn")?.addEventListener("click", () => {
       setDeck(state.deck === "lab" ? "hud" : "lab");
     });
+    $("hudUpdateApplyBtn")?.addEventListener("click", () => {
+      applyAppUpdate();
+    });
+    const cohortBar = $("tlCohortWindowBar");
+    if (cohortBar) {
+      cohortBar.addEventListener("click", (ev) => {
+        const btn = ev.target.closest(".tl-win-btn[data-window]");
+        if (!btn) return;
+        const win = btn.dataset.window;
+        if (!VALID_COHORT_WINDOWS.includes(win)) return;
+        state.cohortWindow = win;
+        saveCohortWindow(win);
+        syncCohortWindowUI();
+        triggerScramble();
+        stepCounters(performance.now(), 1);
+        if (state.demoActive && !state.hasLiveData) {
+          state.usage = buildDemoUsagePayload();
+          renderOverview();
+        }
+        refreshTokenLabData({ force: true });
+      });
+    }
     $("tlAlertDismiss")?.addEventListener("click", () => {
       const strip = $("tlAlertStrip");
       if (strip) strip.hidden = true;
@@ -3495,6 +3873,7 @@
 
   function init() {
     initStaticDials();
+    syncCohortWindowUI();
     renderGlanceGauge(0, "ok");
     readPaletteFromCss();
     bindEvents();
@@ -3514,6 +3893,7 @@
     if (!startInLab) {
       detectStandaloneLabMode();
     }
+    setTimeout(checkForAppUpdate, 1500);
   }
 
   if (document.readyState === "loading") {

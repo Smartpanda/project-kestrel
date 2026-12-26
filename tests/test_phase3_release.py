@@ -13,7 +13,7 @@ import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKIP_DIRS = {".git", ".run", "__pycache__", "node_modules", ".pytest_cache"}
-TEXT_SCAN_ROOTS = ("README.md", "LICENSE", "app", "stack", "benchmarks", "tests", "tools", "docs")
+TEXT_SCAN_ROOTS = ("README.md", "LICENSE", "app", "stack", "benchmarks", "tests", "tools", "docs", ".github")
 BINARY_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".icns", ".pdf", ".zip", ".woff", ".woff2"}
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 FORBIDDEN_PNG_CHUNKS = {b"tEXt", b"iTXt", b"zTXt", b"eXIf"}
@@ -189,10 +189,45 @@ class Phase3ReleaseTests(unittest.TestCase):
             seen_bytes.add(raw)
         self.assertEqual(len(seen_bytes), len(REQUIRED_PNGS), "PNG preview images must be distinct")
 
+    def test_version_parity_across_surfaces(self) -> None:
+        app_dir = str(REPO_ROOT / "app")
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        import dyad_mcp  # type: ignore[import-not-found]
+        import updater  # type: ignore[import-not-found]
+
+        expected = updater.APP_VERSION
+        self.assertEqual(
+            dyad_mcp.MCP_SERVER_INFO["version"],
+            expected,
+            "dyad_mcp.MCP_SERVER_INFO['version'] drifted from updater.APP_VERSION",
+        )
+
+        build_app_text = (REPO_ROOT / "app" / "build-app.sh").read_text(encoding="utf-8")
+        for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+            m = re.search(rf"<key>{key}</key>\s*<string>([^<]+)</string>", build_app_text)
+            self.assertIsNotNone(m, f"Missing {key} in app/build-app.sh")
+            self.assertEqual(
+                m.group(1),
+                expected,
+                f"app/build-app.sh {key}={m.group(1)!r} != updater.APP_VERSION {expected!r}",
+            )
+
+        readme_lines = (REPO_ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+        badge_line = next((line for line in readme_lines[:10] if line.startswith("> **`v")), "")
+        m_badge = re.match(r"^>\s*\*\*`v([^`]+)`\*\*", badge_line)
+        self.assertIsNotNone(m_badge, f"Missing top version badge in README.md: {badge_line!r}")
+        self.assertEqual(
+            m_badge.group(1),
+            expected,
+            f"README.md top version badge {m_badge.group(1)!r} != updater.APP_VERSION {expected!r}",
+        )
+
     def test_operator_cli_ergonomics(self) -> None:
         env = os.environ.copy()
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         commands = [
+            [sys.executable, str(REPO_ROOT / "app" / "kestrel.py"), "--help"],
             [sys.executable, str(REPO_ROOT / "app" / "server.py"), "--help"],
             [sys.executable, str(REPO_ROOT / "app" / "push_client.py"), "--help"],
             ["bash", str(REPO_ROOT / "app" / "ctl.sh"), "--help"],

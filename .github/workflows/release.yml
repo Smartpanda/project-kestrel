@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run test suite
+        run: python -m unittest discover -s tests
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build Windows portable package
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File app/build-win.ps1
+
+      - name: Verify SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sums = Get-Content -LiteralPath 'dist/SHA256SUMS.txt' | Where-Object { $_.Trim().Length -gt 0 }
+          if (-not $sums) {
+            throw 'dist/SHA256SUMS.txt is empty'
+          }
+          foreach ($line in $sums) {
+            if ($line -notmatch '^([0-9a-f]{64})  (.+)$') {
+              throw "Invalid SHA256SUMS line: $line"
+            }
+            $expected = $Matches[1]
+            $fileName = $Matches[2]
+            $filePath = Join-Path 'dist' $fileName
+            if (-not (Test-Path -LiteralPath $filePath)) {
+              throw "Missing file listed in SHA256SUMS.txt: $filePath"
+            }
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $filePath).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) {
+              throw "SHA-256 mismatch for ${fileName}: expected $expected, got $actual"
+            }
+            Write-Host "OK: $fileName ($actual)"
+          }
+
+      - name: Upload Windows build artifacts
+        if: success() && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectKestrel-Windows-x64
+          path: |
+            dist/ProjectKestrel-Windows-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Verify tag matches APP_VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python -c "import os, sys; sys.path.insert(0, 'app'); import updater; tag = os.environ.get('TAG_NAME', ''); assert not tag.startswith('v') or tag == f'v{updater.APP_VERSION}', f'Tag {tag} != v{updater.APP_VERSION}'"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/ProjectKestrel-Windows-x64.zip
+            dist/SHA256SUMS.txt

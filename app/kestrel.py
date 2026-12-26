@@ -9,6 +9,7 @@ import ntpath
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -24,6 +25,7 @@ if str(APP_DIR) not in sys.path:
 from adapters import REGISTRY  # noqa: E402
 from alerts import alert_config_summary  # noqa: E402
 import dyad  # noqa: E402
+import dyad_prescriptions  # noqa: E402
 from security import is_loopback_host, load_or_create_token, read_existing_token  # noqa: E402
 
 DEFAULT_HOST = "127.0.0.1:4242"
@@ -40,11 +42,76 @@ def _default_server_url() -> str:
     return f"http://{host}:{port}"
 
 
+def _is_under_program_files(path: pathlib.Path) -> bool:
+    try:
+        exe_resolved = pathlib.Path(path).resolve()
+    except OSError:
+        exe_resolved = pathlib.Path(path)
+    exe_norm = os.path.normcase(str(exe_resolved))
+    norm_slash = exe_norm.replace("\\", "/").rstrip("/").lower()
+    for var in ("ProgramFiles", "ProgramFiles(x86)"):
+        root = os.environ.get(var, "").strip()
+        if not root:
+            continue
+        try:
+            pf_norm = os.path.normcase(str(pathlib.Path(root).resolve()))
+        except OSError:
+            pf_norm = os.path.normcase(root)
+        if pf_norm and (exe_norm == pf_norm or exe_norm.startswith(pf_norm + os.sep)):
+            return True
+    for part in norm_slash.split("/"):
+        if part in ("program files", "program files (x86)"):
+            return True
+    return False
+
+
+def _is_writable_dir(directory: pathlib.Path) -> bool:
+    run_sub = directory / ".run"
+    target = run_sub if run_sub.is_dir() else directory
+    try:
+        if not target.is_dir():
+            return False
+        probe = target / f".kestrel_write_probe_{os.getpid()}_{time.monotonic_ns()}"
+        with open(probe, "wb"):
+            pass
+        probe.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
 def _default_run_dir() -> pathlib.Path:
     env_run = os.environ.get("KESTREL_RUN_DIR", "").strip()
     if env_run:
         return pathlib.Path(env_run).expanduser()
+    if getattr(sys, "frozen", False):
+        exe_dir = pathlib.Path(sys.executable).resolve().parent
+        if not _is_under_program_files(exe_dir) and _is_writable_dir(exe_dir):
+            return exe_dir / ".run"
+        local_base = os.environ.get("LOCALAPPDATA") or str(pathlib.Path.home())
+        return pathlib.Path(local_base) / "ProjectKestrel" / ".run"
     return APP_DIR / ".run"
+
+
+def resolve_server_spawn_cmd(
+    *,
+    frozen: bool | None = None,
+    executable: str | None = None,
+    script_path: str | None = None,
+) -> list[str]:
+    is_frozen = bool(getattr(sys, "frozen", False)) if frozen is None else bool(frozen)
+    exe = sys.executable if executable is None else executable
+    if is_frozen:
+        return [exe, "serve"]
+    script = str(pathlib.Path(__file__).resolve()) if script_path is None else script_path
+    return [exe, script, "serve"]
+
+
+def _win_popen_kwargs(platform: str | None = None) -> dict[str, Any]:
+    plat = sys.platform if platform is None else platform
+    if plat == "win32":
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+    return {"start_new_session": True}
 
 
 def _extract_host_only(host_spec: str) -> str:
@@ -150,11 +217,21 @@ def _apply_compact_query(url: str) -> str:
     )
 
 
-def _health_url_for(url: str) -> str:
+def _base_url_for(url: str) -> str:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme and parts.netloc:
-        return f"{parts.scheme}://{parts.netloc}/health"
-    return f"http://{DEFAULT_HOST}/health"
+        return f"{parts.scheme}://{parts.netloc}"
+    return f"http://{DEFAULT_HOST}"
+
+
+def _health_url_for(url: str) -> str:
+    return f"{_base_url_for(url)}/health"
+
+
+def _is_loopback_url(url: str) -> bool:
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    return bool(host) and is_loopback_host(host)
 
 
 def _probe_health(health_url: str, timeout: float = 1.5) -> bool:
@@ -165,6 +242,103 @@ def _probe_health(health_url: str, timeout: float = 1.5) -> bool:
         return False
 
 
+def _pid_matches_kestrel(pid: int) -> bool:
+    """Return True iff pid is alive and appears to belong to Python or Kestrel."""
+    if pid <= 0:
+        return False
+    try:
+        if sys.platform == "win32":
+            proc = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {int(pid)}", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            out = (proc.stdout or "").lower()
+            needle = f'"{int(pid)}"'
+            return proc.returncode == 0 and needle in out and ("python" in out or "kestrel" in out)
+        proc = subprocess.run(
+            ["ps", "-p", str(int(pid)), "-o", "comm="],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return False
+        comm = (proc.stdout or "").strip().lower()
+        return "python" in comm or "kestrel" in comm
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _stop_server(url: str, run_dir: pathlib.Path, *, timeout: float = 5.0) -> bool:
+    base_url = _base_url_for(url)
+    health_url = f"{base_url}/health"
+    total_timeout = max(0.0, float(timeout))
+    if not _probe_health(health_url, timeout=min(1.0, max(0.2, total_timeout))):
+        return True
+
+    deadline = time.monotonic() + total_timeout
+
+    if _is_loopback_url(base_url):
+        headers = {
+            "Content-Type": "application/json",
+            "Origin": base_url,
+        }
+        try:
+            tok = read_existing_token(run_dir)
+            if tok:
+                headers["Authorization"] = f"Bearer {tok}"
+        except OSError:
+            pass
+        req = urllib.request.Request(
+            f"{base_url}/api/shutdown",
+            data=b"{}",
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=min(1.5, max(0.2, total_timeout))):
+                pass
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, ValueError):
+            pass
+
+    graceful_deadline = min(deadline, time.monotonic() + min(1.5, max(0.3, total_timeout * 0.4)))
+    while True:
+        remaining = graceful_deadline - time.monotonic()
+        if not _probe_health(health_url, timeout=min(0.5, max(0.15, remaining))):
+            return True
+        if remaining <= 0:
+            break
+        time.sleep(min(0.1, remaining))
+
+    pid_file = run_dir / "server.pid"
+    if pid_file.is_file():
+        try:
+            payload = json.loads(pid_file.read_text(encoding="utf-8"))
+            raw_pid = payload.get("pid") if isinstance(payload, dict) else None
+            if (
+                isinstance(raw_pid, int)
+                and not isinstance(raw_pid, bool)
+                and raw_pid > 0
+                and raw_pid != os.getpid()
+                and _pid_matches_kestrel(raw_pid)
+            ):
+                os.kill(raw_pid, signal.SIGTERM)
+        except (json.JSONDecodeError, OSError, ProcessLookupError, PermissionError, ValueError):
+            pass
+
+    while True:
+        remaining = deadline - time.monotonic()
+        if not _probe_health(health_url, timeout=min(0.5, max(0.15, remaining))):
+            return True
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.1, remaining))
+
+
 def _print_usage() -> None:
     print(
         "usage: kestrel.py <command> [args...]\n"
@@ -172,15 +346,57 @@ def _print_usage() -> None:
         "commands:\n"
         "  serve [args...]            Run the Kestrel HTTP/SSE telemetry server (server.py)\n"
         "  launch [options]           Ensure server is running and open the dashboard\n"
+        "  stop [options]             Stop the running local Kestrel server\n"
+        "  update [--check|--apply]   Check for or apply a Project Kestrel update\n"
         "  pair [options]             Print pairing URL (and optional UTF-8 QR via qrencode)\n"
         "  adapters doctor [--json]   Probe all telemetry adapters in REGISTRY\n"
         "  mcp [options]              Run JSON-RPC 2.0 MCP stdio server (pulse/fleet/grade)\n"
         "  pulse [--json]             Print compact live-or-offline flight pulse prescription\n"
         "  fleet [--json]             Print compact fleet & subagent cap prescription\n"
-        "  grade [--json] [--window]  Print rubric v2 flight grade prescription (24h|7d|30d)\n"
+        "  grade [--json] [--window]  Print rubric v2 flight grade prescription (24h|7d|30d|all)\n"
         "  trim [options]             Read or set dyad glide/gate/whisper trim controls\n"
         "  proxy [args...]            Run the opt-in OpenAI-compatible logging proxy (proxy.py)"
     )
+
+
+def _cmd_stop(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="kestrel.py stop",
+        description="Stop the running local Kestrel telemetry server.",
+    )
+    parser.add_argument(
+        "--url",
+        default="",
+        help="Server URL to stop (default: http://$KESTREL_HYPE_HOST:$KESTREL_HYPE_PORT).",
+    )
+    parser.add_argument(
+        "--run-dir",
+        default="",
+        help="Override runtime directory storing pairing_token and server.pid.",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=5.0,
+        help="Seconds to wait for server shutdown (default: 5.0).",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit structured JSON output.",
+    )
+    args = parser.parse_args(argv)
+
+    run_dir = pathlib.Path(args.run_dir).expanduser() if args.run_dir else _default_run_dir()
+    url = args.url or _default_server_url()
+    stopped = _stop_server(url, run_dir, timeout=args.timeout)
+    if args.json:
+        print(json.dumps({"ok": stopped, "stopped": stopped, "url": _base_url_for(url)}, indent=2))
+    elif stopped:
+        print(f"Kestrel server stopped ({_base_url_for(url)}).")
+    else:
+        print(f"Kestrel server did not stop within {args.timeout:.1f}s ({_base_url_for(url)}).")
+    return 0 if stopped else 1
 
 
 def _cmd_launch(argv: list[str]) -> int:
@@ -192,6 +408,11 @@ def _cmd_launch(argv: list[str]) -> int:
         "--url",
         default="",
         help="Dashboard URL to open (default: http://$KESTREL_HYPE_HOST:$KESTREL_HYPE_PORT/).",
+    )
+    parser.add_argument(
+        "--run-dir",
+        default="",
+        help="Override runtime directory (default: $KESTREL_RUN_DIR or frozen-safe .run).",
     )
     parser.add_argument(
         "--no-start",
@@ -208,6 +429,16 @@ def _cmd_launch(argv: list[str]) -> int:
         action="store_true",
         help="Open the compact HUD view (?compact=1).",
     )
+    parser.add_argument(
+        "--stop",
+        action="store_true",
+        help="Stop the running local server and exit without opening the dashboard.",
+    )
+    parser.add_argument(
+        "--restart",
+        action="store_true",
+        help="Stop any running local server before starting a fresh instance.",
+    )
     args = parser.parse_args(argv)
 
     if args.url:
@@ -215,19 +446,26 @@ def _cmd_launch(argv: list[str]) -> int:
     else:
         url = _default_launch_url(compact=args.compact)
 
+    run_dir = pathlib.Path(args.run_dir).expanduser() if args.run_dir else _default_run_dir()
+
+    if args.stop:
+        return 0 if _stop_server(url, run_dir) else 1
+
+    if args.restart:
+        _stop_server(url, run_dir)
+
     if not args.no_start:
         health_url = _health_url_for(url)
         if not _probe_health(health_url, timeout=1.5):
-            run_dir = _default_run_dir()
             run_dir.mkdir(parents=True, exist_ok=True)
             log_path = run_dir / "serve.log"
             with open(log_path, "ab") as log_fh:
                 subprocess.Popen(
-                    [sys.executable, str(pathlib.Path(__file__).resolve()), "serve"],
+                    resolve_server_spawn_cmd(),
                     stdin=subprocess.DEVNULL,
                     stdout=log_fh,
                     stderr=log_fh,
-                    start_new_session=True,
+                    **_win_popen_kwargs(),
                 )
             deadline = time.monotonic() + 5.0
             while time.monotonic() < deadline:
@@ -254,7 +492,7 @@ def _cmd_launch(argv: list[str]) -> int:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
+            **_win_popen_kwargs(),
         )
     return 0
 
@@ -473,7 +711,7 @@ def _cmd_fleet(argv: list[str]) -> int:
     return 0
 
 
-_GRADE_WINDOWS: dict[str, int] = {"24h": 1, "7d": 7, "30d": 30}
+_GRADE_WINDOWS: dict[str, int] = {"24h": 1, "7d": 7, "30d": 30, "all": 3650}
 
 
 def _cmd_grade(argv: list[str]) -> int:
@@ -484,7 +722,7 @@ def _cmd_grade(argv: list[str]) -> int:
     parser.add_argument("--json", action="store_true", help="Emit structured JSON output.")
     parser.add_argument(
         "--window",
-        choices=("24h", "7d", "30d"),
+        choices=("24h", "7d", "30d", "all"),
         default="7d",
         help="Evaluation window (default: 7d).",
     )
@@ -494,17 +732,133 @@ def _cmd_grade(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     run_dir = pathlib.Path(args.run_dir).expanduser() if args.run_dir else _default_run_dir()
     live_url = (args.url or _default_server_url()).rstrip("/")
-    res = dyad.kestrel_grade(
-        run_dir,
-        days=_GRADE_WINDOWS[args.window],
-        live_url=None if args.offline else live_url,
-        prefer_live=not args.offline,
-    )
+    try:
+        res = dyad_prescriptions.kestrel_grade(
+            run_dir,
+            window=args.window,
+            live_url=None if args.offline else live_url,
+            prefer_live=not args.offline,
+        )
+    except TypeError:
+        res = dyad_prescriptions.kestrel_grade(
+            run_dir,
+            days=_GRADE_WINDOWS[args.window],
+            live_url=None if args.offline else live_url,
+            prefer_live=not args.offline,
+        )
     if args.json:
         print(json.dumps(res, indent=2))
     else:
         print(res["summary"])
     return 0
+
+
+def _cmd_update(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="kestrel.py update",
+        description="Check for or apply a Project Kestrel update.",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Check for available updates (default).")
+    mode.add_argument("--apply", action="store_true", help="Apply an available update.")
+    parser.add_argument("--force", action="store_true", help="Force update check or apply.")
+    parser.add_argument("--offline", action="store_true", help="Skip live server and call updater module directly.")
+    parser.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+    parser.add_argument("--run-dir", default=None, help="Override Kestrel runtime directory.")
+    parser.add_argument("--url", default=None, help="Override live Kestrel server base URL.")
+    args = parser.parse_args(argv)
+
+    action = "apply" if args.apply else "check"
+    run_dir = pathlib.Path(args.run_dir).expanduser() if args.run_dir else _default_run_dir()
+    live_url = (args.url or _default_server_url()).rstrip("/")
+
+    def _emit_error(msg: str) -> int:
+        if args.json:
+            print(json.dumps({"ok": False, "error": msg}, indent=2))
+        else:
+            sys.stderr.write(f"kestrel.py update: {msg}\n")
+        return 2
+
+    def _emit_result(data: dict[str, Any], source: str) -> int:
+        out = dict(data)
+        out.setdefault("source", source)
+        if args.json:
+            print(json.dumps(out, indent=2))
+        else:
+            if out.get("error"):
+                print(f"KESTREL UPDATE [{source}] error={out['error']}")
+            elif action == "apply":
+                status = "ok" if out.get("ok", True) else "failed"
+                ver = out.get("latest_version") or out.get("version") or ""
+                ver_part = f" version={ver}" if ver else ""
+                print(f"KESTREL UPDATE [{source}] apply={status}{ver_part}")
+            else:
+                avail = out.get("update_available")
+                cur = out.get("current_version") or ""
+                latest = out.get("latest_version") or ""
+                flag = "available" if avail else "up-to-date"
+                print(f"KESTREL UPDATE [{source}] {flag} current={cur} latest={latest}".rstrip())
+        return 0 if out.get("ok", True) else 2
+
+    if not args.offline:
+        headers: dict[str, str] = {"Accept": "application/json"}
+        try:
+            tok = read_existing_token(run_dir)
+            if tok:
+                headers["Authorization"] = f"Bearer {tok}"
+        except OSError:
+            pass
+        if action == "check":
+            endpoint = f"{live_url}/api/update?force=1" if args.force else f"{live_url}/api/update"
+            req = urllib.request.Request(endpoint, headers=headers, method="GET")
+            req_timeout = 12.0
+        else:
+            headers["Content-Type"] = "application/json"
+            headers["Origin"] = live_url
+            req = urllib.request.Request(
+                f"{live_url}/api/update",
+                data=json.dumps(
+                    {"action": "apply", "force": bool(args.force)},
+                    separators=(",", ":"),
+                ).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            req_timeout = 65.0
+        try:
+            with urllib.request.urlopen(req, timeout=req_timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                if isinstance(data, dict):
+                    return _emit_result(data, "live")
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (404, 502, 504):
+                return _emit_error(f"HTTP {exc.code}: {_clean_http_error(exc)}")
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
+            pass
+
+    try:
+        import updater  # type: ignore[import-not-found]
+    except ImportError as exc:
+        return _emit_error(f"updater module unavailable ({exc})")
+
+    if action == "apply":
+        fn = getattr(updater, "apply_update", None)
+    else:
+        fn = getattr(updater, "check_for_update", None) or getattr(updater, "check_update", None)
+    if fn is None:
+        return _emit_error(f"updater module missing handler for '{action}'")
+
+    try:
+        if action == "apply":
+            result = fn(run_dir)
+        else:
+            result = fn(run_dir, force=bool(args.force))
+    except (OSError, RuntimeError, ValueError) as exc:
+        return _emit_error(str(exc))
+
+    if not isinstance(result, dict):
+        result = {"ok": bool(result), "result": result}
+    return _emit_result(result, "offline")
 
 
 def _clean_http_error(exc: urllib.error.HTTPError) -> str:
@@ -676,7 +1030,12 @@ def _cmd_trim(argv: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if not args or args[0] in ("-h", "--help"):
+    if not args:
+        if getattr(sys, "frozen", False):
+            return _cmd_launch([])
+        _print_usage()
+        return 0
+    if args[0] in ("-h", "--help"):
         _print_usage()
         return 0
 
@@ -685,6 +1044,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_serve(rest)
     if cmd == "launch":
         return _cmd_launch(rest)
+    if cmd == "stop":
+        return _cmd_stop(rest)
+    if cmd == "update":
+        return _cmd_update(rest)
     if cmd == "pair":
         return _cmd_pair(rest)
     if cmd == "adapters":

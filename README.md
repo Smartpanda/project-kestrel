@@ -1,6 +1,6 @@
 # Project Kestrel
 
-> **`v1.1.0`** · MIT License · Python 3.9+ Stdlib · Zero Runtime NPM Deps · macOS / Linux / Windows
+> **`v1.2.0`** · MIT License · Python 3.9+ Stdlib · Zero Runtime NPM Deps · macOS / Linux / Windows
 
 Project Kestrel is a local-first telemetry cockpit and deterministic hook-enforced context stack for agentic coding workflows. It pairs a zero-dependency HTTP/SSE HUD (`app/`) with a portable efficiency skill stack (`stack/`) so runaway context bloat is caught at the tool boundary instead of paid for on every subsequent turn.
 
@@ -31,6 +31,12 @@ Most multi-turn agent waste is structural: unguarded conversations accumulate to
 | `LOCAL-TELEMETRY` 24h Token Burn / Share meters, 9-family distribution matrix, and per-flight context sparklines. | Offline `local_fallback` mathematical instrument (`merkaba-chladni.js`) with occlusion-aware pause scheduling and zero external asset dependencies. |
 
 ---
+
+## What's New in `v1.2.0`
+
+- **Checksummed GitHub Releases Self-Updater (`app/updater.py`, `GET`/`POST /api/update`, `kestrel.py update`):** Verifies release archives against `SHA256SUMS.txt` before applying updates, with strict loopback-only `POST /api/update` guards, dirty-git protection (`409 blocked_dirty_git`), CLI support (`kestrel.py update --check|--apply [--force] [--offline] [--json]`), and an inline Helios top-bar `#hudUpdateBadge` / `#hudUpdateApplyBtn` control (zero popups or modals).
+- **Token Lab Cohort Window Analytics & `Delta_G` Glide-Path Parity (`app/token_lab_engine.py`, `app/token-lab-ui.js`, `app/dyad_prescriptions.py`):** Adds `24H | 7D | 30D | ALL` cohort window switching with a live post-hook cohort badge and normalizes `Delta_G` glide-path scoring (`50 + rb.deltaG * 50`, `CRUISE ±0.15`) across backend analytics, Token Lab HUD rendering, and `<120`-token dyad prescriptions.
+- **Windows x64 Portable Packaging & Tag-Verified Release CI (`app/build-win.ps1`, `.github/workflows/release.yml`, `tools/make_icons.py`):** Ships single-file PyInstaller Windows packaging with procedural multi-size `app/icons/kestrel.ico` (`16/32/48/256px`), tag-matched GitHub Actions release automation, and published `SHA256SUMS.txt` verification.
 
 ## What's New in `v1.1.0`
 
@@ -118,6 +124,8 @@ Use the unified cross-platform CLI `app/kestrel.py` for launching, pairing, diag
 ```bash
 kestrel.py serve [args...]           # Run the HTTP/SSE telemetry server (server.py)
 kestrel.py launch [options]          # Ensure server is running and open the dashboard
+kestrel.py stop [options]            # Stop the running local Kestrel telemetry server
+kestrel.py update [--check|--apply] [--force] [--offline] [--json] [--run-dir ...]  # Check/apply checksummed release update
 kestrel.py pair [options]            # Print pairing URL (and optional UTF-8 QR via qrencode)
 kestrel.py adapters doctor [--json]  # Probe all registered telemetry adapters
 kestrel.py mcp [--run-dir ...] [--url ...]          # Run JSON-RPC 2.0 MCP stdio server (kestrel_pulse/kestrel_fleet/kestrel_grade)
@@ -270,11 +278,12 @@ flowchart LR
 
 | Path | Purpose |
 | :--- | :--- |
-| [`app/`](app/) | `kestrel.py` (CLI), `server.py` (HTTP/SSE hub), `dyad.py`, `dyad_mcp.py`, `dyad_prescriptions.py`, `token_lab_engine.py`, `model_catalog.py`, `alerts.py`, `security.py`, `proxy.py`, `adapters/`, `hook_bridge.py`, `push_client.py`, `index.html`, `token-lab-ui.{js,css}`, `manifest.webmanifest`, `sw.js`, `sfx/`, and `toys/` (Bay-05). |
+| [`app/`](app/) | `kestrel.py` (CLI), `server.py` (HTTP/SSE hub), `updater.py` (checksummed GitHub Releases updater), `dyad.py`, `dyad_mcp.py`, `dyad_prescriptions.py`, `token_lab_engine.py`, `model_catalog.py`, `alerts.py`, `security.py`, `proxy.py`, `build-app.sh` (macOS), `build-win.ps1` (Windows x64 portable), `adapters/`, `hook_bridge.py`, `push_client.py`, `index.html`, `token-lab-ui.{js,css}`, `manifest.webmanifest`, `sw.js`, `icons/` (`kestrel.ico`), `sfx/`, and `toys/` (Bay-05). |
+| [`.github/`](.github/) | Tag-verified GitHub Actions release workflow (`release.yml`) packaging Windows x64 portable builds and `SHA256SUMS.txt`. |
 | [`stack/`](stack/) | Portable efficiency skill stack (`plugins/execution-director`, Core + Craft skills, SOUL/ENTITY profiles, `audit_context_efficiency.py`) with `install.sh` and `install.ps1`. |
 | [`benchmarks/`](benchmarks/) | [`VANILLA_VS_STACKED.md`](benchmarks/VANILLA_VS_STACKED.md), `audit_context_efficiency.py`, and sanitized cohort JSON snapshots. |
 | [`tests/`](tests/) | Stdlib `unittest` suites covering server, dyad, security, adapters, alerts, proxy, and release checks. |
-| [`tools/`](tools/) | Maintainer build helper (`build-toys.mjs`) for regenerating Bay-05 bundles. |
+| [`tools/`](tools/) | Maintainer build helpers (`build-toys.mjs` for Bay-05 bundles, `make_icons.py` for procedural PWA PNGs and multi-size `app/icons/kestrel.ico`). |
 | [`docs/assets/`](docs/assets/) | Sanitized, metadata-stripped PNG interface previews referenced by this README. |
 | [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | Third-party licenses and design acknowledgements (including bundled `antialgorithm`, MIT). |
 | [`LICENSE`](LICENSE) | MIT License. |
@@ -295,8 +304,10 @@ flowchart LR
 | `GET` | `/api/usage` | Aggregated local + pushed node usage, model-family totals, and `rubric_v2` metrics. |
 | `GET` | `/api/quota` | Flight pool utilization, reset countdowns, and `glide_path` mode summary. |
 | `GET` | `/api/toys` | Bay-05 kinetic toy catalog (`local_fallback` manifest or optional remote feed). |
+| `GET` | `/api/update` | Check for newer GitHub Releases (`?force=1` bypasses cache); returns `current_version`, `latest_version`, `update_available`, and `can_auto_apply`. |
 | `GET` | `/api/dyad` | Authenticated dyad trim snapshot (`glide_override`, `gate_directive`, `whisper`), live `<120`-token pulse prescription, and `dyad_state.json` lock/health diagnostics (excluded from `PUBLIC_EXACT_PATHS`; title-redacted remotely unless `show_snippets` is enabled). |
 | `POST` | `/event` | Ingest a live hook or CLI state event (`state`, `tool`, `task`, `tokens`, `quota_pct`, `conversation_id`) and evaluate edge-triggered `dyad` trim/whisper notices on `SessionStart` / `PreInvocation`. |
+| `POST` | `/api/update` | Strict loopback-only updater trigger (`{"action": "check", "force": true\|false}` or `{"action": "apply", "tag_name": "..."}`); verifies `SHA256SUMS.txt` (`409` dirty git/busy, `422` verification/policy failure, `502` upstream error). |
 | `POST` | `/api/dyad/trim` | Atomic file-locked update to `<run_dir>/dyad_state.json` (`glide_override`, `gate_directive`, `whisper` `<=140` chars, `clear_whisper`) with SSE `dyad` broadcast (`503 Retry-After: 1` on lock contention). |
 | `POST` | `/pin` | Set chat routing (`{"mode": "auto"}` or `{"mode": "pinned", "conversation_id": "..."}`). |
 | `POST` | `/api/prefs` | Update UI privacy cookie (`{"show_snippets": true\|false}`). |

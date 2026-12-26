@@ -364,8 +364,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 9px 16px;
+    gap: 8px;
+    padding: 8px 12px;
     background: var(--bg-panel);
     border-bottom: 1px solid var(--line-soft);
     min-width: 0;
@@ -374,7 +374,7 @@
   .brand-cluster {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 7px;
     flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
@@ -489,7 +489,7 @@
   .controls-cluster {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     flex-shrink: 0;
   }
 
@@ -498,11 +498,11 @@
     background: var(--bg-panel-alt);
     color: var(--text-mid);
     border: 1px solid var(--line-soft);
-    padding: 4px 8px;
+    padding: 3px 6px;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
     cursor: pointer;
     white-space: nowrap;
     transition: color 120ms var(--ease-fui), border-color 120ms var(--ease-fui), background 120ms var(--ease-fui);
@@ -558,7 +558,7 @@
   .fui-vol-slider {
     -webkit-appearance: none;
     appearance: none;
-    width: 56px;
+    width: 44px;
     height: 4px;
     margin: 0;
     background: linear-gradient(
@@ -2359,12 +2359,17 @@
 
   /* Laptop-band density compaction (1280px–1728px) -> 0px horizontal clip */
   @media (max-width: 1728px) {
-    .top-bar { gap: 8px; padding: 8px 12px; }
-    .brand-cluster { gap: 7px; }
-    .controls-cluster { gap: 4px; }
-    .fui-btn { padding: 3px 6px; font-size: 10px; letter-spacing: 0.06em; }
-    .chat-link-wrap { flex: 0 1 190px; }
-    .chat-link-btn { max-width: 190px; }
+    .top-bar { gap: 6px; padding: 7px 10px; }
+    .brand-cluster { gap: 5px; min-width: 0; }
+    .brand-mark { font-size: 15px; letter-spacing: 0.12em; }
+    .controls-cluster { gap: 3px; }
+    .fui-btn { padding: 3px 5px; font-size: 10px; letter-spacing: 0.05em; }
+    .fui-vol-wrap { padding: 0 5px; gap: 4px; }
+    .fui-vol-slider { width: 40px; }
+    .chat-link-wrap { flex: 0 1 148px; min-width: 0; }
+    .chat-link-btn { max-width: 148px; }
+    .strike-badge { padding: 2px 7px; gap: 4px; font-size: 10px; letter-spacing: 0.08em; }
+    .sse-status { padding: 2px 6px; gap: 4px; font-size: 9.5px; }
     .mode-tab.deck-flip-btn { padding: 3px 7px; font-size: 10px; }
   }
 
@@ -2945,6 +2950,326 @@
   }
 </style>
 <link rel="stylesheet" href="/token-lab-ui.css">
+<style id="kestrelV12Styles">
+  /* Kestrel v1.2 — Cohort Window Bar & Helios Top-Bar Update Badge */
+  .tl-sec-head-meta {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    min-width: 0;
+  }
+
+  .tl-win-bar {
+    display: inline-flex;
+    align-items: stretch;
+    border: 1px solid rgba(var(--tl-accent-rgb, 245, 158, 11), 0.36);
+    background: rgba(10, 12, 16, 0.72);
+    border-radius: 0;
+  }
+
+  .tl-win-btn {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    border-right: 1px solid rgba(var(--tl-accent-rgb, 245, 158, 11), 0.24);
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    color: var(--text-dim, #a4aebe);
+    cursor: pointer;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    line-height: 1;
+    padding: 4px 8px 3px;
+    white-space: nowrap;
+    transition: none;
+  }
+
+  .tl-win-btn:last-child {
+    border-right: 0;
+  }
+
+  .tl-win-btn:hover {
+    color: var(--tl-accent-hi, #ffb020);
+    background: rgba(var(--tl-accent-rgb, 245, 158, 11), 0.1);
+  }
+
+  .tl-win-btn:focus-visible {
+    outline: 1px solid var(--tl-accent, #f59e0b);
+    outline-offset: -1px;
+  }
+
+  .tl-win-btn.is-active {
+    color: var(--tl-accent-hi, #ffb020);
+    background: rgba(var(--tl-accent-rgb, 245, 158, 11), 0.16);
+    border-bottom: 2px solid var(--tl-accent, #f59e0b);
+    box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.45);
+  }
+
+  .tl-cohort-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 6px;
+    border: 1px solid rgba(var(--tl-accent-rgb, 245, 158, 11), 0.45);
+    border-radius: 0;
+    background: rgba(var(--tl-accent-rgb, 245, 158, 11), 0.08);
+    color: var(--tl-accent-hi, #ffb020);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+
+  #hudUpdateBadge[hidden],
+  #hudUpdateBadge [hidden] {
+    display: none !important;
+  }
+
+  .hud-update-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 5px;
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    border-radius: 0;
+    background: rgba(245, 158, 11, 0.1);
+    color: var(--tl-accent-hi, #ffb020);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    line-height: 1.1;
+    white-space: nowrap;
+    flex-shrink: 0;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .hud-upd-ver {
+    color: var(--tl-accent-hi, #ffb020);
+    white-space: nowrap;
+    flex-shrink: 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .hud-upd-act {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    padding: 1px 4px;
+    border: 1px solid rgba(245, 158, 11, 0.65);
+    border-radius: 0;
+    background: rgba(245, 158, 11, 0.16);
+    color: var(--tl-accent-hi, #ffb020);
+    cursor: pointer;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    line-height: 1.1;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: none;
+  }
+
+  .hud-upd-act:hover:not(:disabled) {
+    background: rgba(245, 158, 11, 0.28);
+    border-color: var(--tl-accent, #f59e0b);
+  }
+
+  .hud-upd-act:focus-visible {
+    outline: 1px solid var(--tl-accent, #f59e0b);
+    outline-offset: 1px;
+  }
+
+  .hud-upd-act:disabled {
+    cursor: wait;
+    color: var(--text-dim, #a4aebe);
+    border-color: rgba(245, 158, 11, 0.35);
+    background: rgba(245, 158, 11, 0.06);
+  }
+
+  .hud-upd-status {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    flex-shrink: 0;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .hud-upd-status[data-tone="info"] { color: var(--tl-info, #00b4cc); }
+  .hud-upd-status[data-tone="ok"] { color: var(--tl-ok, #5ee39b); }
+  .hud-upd-status[data-tone="warn"] { color: var(--tl-warn, #ffcc00); }
+  .hud-upd-status[data-tone="danger"] { color: var(--tl-danger, #ff3300); }
+
+  @media (max-width: 1728px) {
+    .hud-update-badge {
+      padding: 2px 4px;
+      gap: 3px;
+      font-size: 9px;
+    }
+    .hud-upd-act {
+      padding: 1px 4px;
+      font-size: 8.5px;
+    }
+  }
+
+  @media (max-width: 1540px) {
+    .hud-update-badge {
+      padding: 1px 4px;
+      gap: 3px;
+      font-size: 8.5px;
+      letter-spacing: 0.04em;
+    }
+    .hud-upd-ver,
+    .hud-upd-status {
+      font-size: 8.5px;
+    }
+    .hud-upd-act {
+      padding: 1px 3px;
+      font-size: 8px;
+    }
+  }
+
+  @media (max-width: 1460px) {
+    .top-bar {
+      padding-left: 8px;
+      padding-right: 8px;
+      gap: 6px;
+    }
+    .hud-update-badge {
+      padding: 1px 3px;
+      gap: 2px;
+      flex-shrink: 1;
+      font-size: 8px;
+      letter-spacing: 0.03em;
+    }
+    .hud-upd-ver {
+      font-size: 8px;
+      flex-shrink: 1;
+      max-width: 84px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hud-upd-status {
+      font-size: 8px;
+      flex-shrink: 1;
+      max-width: 112px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hud-upd-act {
+      padding: 1px 3px;
+      font-size: 8px;
+      letter-spacing: 0.03em;
+    }
+  }
+
+  @media (max-width: 1380px) {
+    .top-bar {
+      padding-left: 6px;
+      padding-right: 6px;
+      gap: 4px;
+    }
+    .top-bar .brand-cluster {
+      gap: 4px;
+      min-width: 0;
+    }
+    .top-bar .controls-cluster {
+      gap: 3px;
+      min-width: 0;
+    }
+    .hud-update-badge {
+      padding: 1px 3px;
+      gap: 2px;
+      font-size: 7.5px;
+      letter-spacing: 0.02em;
+    }
+    .hud-upd-ver {
+      font-size: 7.5px;
+      max-width: 72px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hud-upd-status {
+      font-size: 7.5px;
+      max-width: 88px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hud-upd-act {
+      padding: 1px 2px;
+      font-size: 7.5px;
+      letter-spacing: 0.02em;
+    }
+    .top-bar .fui-btn {
+      padding-left: 5px;
+      padding-right: 5px;
+    }
+  }
+
+  @media (max-width: 1280px) {
+    .top-bar {
+      padding-left: 4px;
+      padding-right: 4px;
+      gap: 3px;
+    }
+    .top-bar .brand-cluster {
+      gap: 3px;
+      min-width: 0;
+    }
+    .top-bar .controls-cluster {
+      gap: 2px;
+      min-width: 0;
+    }
+    .hud-update-badge {
+      padding: 1px 2px;
+      gap: 2px;
+      font-size: 7px;
+      letter-spacing: 0.02em;
+    }
+    .hud-upd-ver {
+      font-size: 7px;
+      max-width: 56px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hud-upd-status {
+      font-size: 7px;
+      max-width: 76px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hud-upd-act {
+      padding: 1px 2px;
+      font-size: 7px;
+      letter-spacing: 0.01em;
+    }
+    .top-bar .fui-btn {
+      padding-left: 3px;
+      padding-right: 3px;
+      font-size: 9px;
+    }
+  }
+</style>
 </head>
 <body data-state="IDLE" data-theme="helios" data-deck="hud" data-halation="on" data-quiet="1">
   <div class="scanline-veil" aria-hidden="true"></div>
@@ -2995,6 +3320,12 @@
         <div class="sse-status" id="sseStatus" data-link="LOCAL" title="SSE INIT">
           <span class="sse-led"></span>
           <span id="sseText">SSE INIT</span>
+        </div>
+        <div class="hud-update-badge" id="hudUpdateBadge" hidden aria-live="polite">
+          <span class="hud-upd-ver" id="hudUpdateVer">UPD</span>
+          <button type="button" class="hud-upd-act" id="hudUpdateApplyBtn" hidden>APPLY</button>
+          <a class="hud-upd-act" id="hudUpdateReleaseLink" href="#" target="_blank" rel="noopener noreferrer" hidden>RELEASE &#8599;</a>
+          <span class="hud-upd-status" id="hudUpdateStatus" hidden></span>
         </div>
       </div>
 
@@ -3268,7 +3599,16 @@
         <section class="tl-section" id="tlOverviewSection" data-phone-tab="context" aria-labelledby="tlSec01Title">
           <div class="tl-sec-head">
             <h2 class="tl-sec-title" id="tlSec01Title"><span class="tl-sec-index">01</span> <span class="jp-title">飛行総括</span> <span class="fui-subcode">FLIGHT OVERVIEW &amp; RUBRIC v2</span></h2>
-            <span class="tl-sec-sub">CONTEXT ENVELOPE LOCKS: 65K TARGET · 85K WARN · 110K SUB · 120K HARD</span>
+            <div class="tl-sec-head-meta">
+              <div class="tl-win-bar" id="tlCohortWindowBar" role="group" aria-label="Cohort Window">
+                <button type="button" class="tl-win-btn" data-window="24h" aria-pressed="false">24H</button>
+                <button type="button" class="tl-win-btn is-active" data-window="7d" aria-pressed="true">7D</button>
+                <button type="button" class="tl-win-btn" data-window="30d" aria-pressed="false">30D</button>
+                <button type="button" class="tl-win-btn" data-window="all" aria-pressed="false">ALL</button>
+              </div>
+              <span class="tl-cohort-badge" id="tlCohortBadge">7D COHORT</span>
+              <span class="tl-sec-sub">CONTEXT ENVELOPE LOCKS: 65K TARGET · 85K WARN · 110K SUB · 120K HARD</span>
+            </div>
           </div>
           <div class="tl-kpi-strip">
             <div class="tl-kpi">
@@ -3366,7 +3706,7 @@
 
             <div class="tl-subcard">
               <div class="tl-subcard-head">
-                <span class="tl-subcard-title">滑空 // DELTA_G GLIDE PATH</span>
+                <span class="tl-subcard-title" title="24H rolling token burn vs 24H UTC-day elapsed target (CRUISE ±0.15)">滑空 // DELTA_G GLIDE PATH · 24H</span>
                 <span class="tl-badge is-live" id="tlGlideBadge">CRUISE</span>
               </div>
               <div class="tl-glide-instruments">
@@ -3374,25 +3714,25 @@
                 <div class="tl-glide-track-col">
                   <div class="tl-glide-track" aria-label="Quota glide path utilization">
                     <div class="tl-glide-fill" id="tlGlideFill" data-mode="CRUISE"></div>
-                    <div class="tl-glide-marker" id="tlGlideMarker" title="Delta_G Offset"></div>
+                    <div class="tl-glide-marker" id="tlGlideMarker" title="24H ΔG offset vs UTC target (CRUISE ±0.15)"></div>
                   </div>
                   <div class="tl-glide-scale" aria-hidden="true">
-                    <span>-0.50</span><span>-0.15</span><span>0.00</span><span>+0.15</span><span>+0.50</span>
+                    <span>-1.00</span><span>-0.50</span><span>0.00</span><span>+0.50</span><span>+1.00</span>
                   </div>
                 </div>
                 <canvas id="tlLissajousCanvas" class="tl-lissajous-canvas" width="96" height="58" aria-label="Glide mode phase sync scope"></canvas>
               </div>
               <div class="tl-glide-stats">
                 <div class="tl-mini-stat">
-                  <div class="tl-mini-stat-lbl">DELTA_G</div>
+                  <div class="tl-mini-stat-lbl">DELTA_G (24H)</div>
                   <div class="tl-mini-stat-val" id="tlDeltaG">+0.00</div>
                 </div>
                 <div class="tl-mini-stat">
-                  <div class="tl-mini-stat-lbl">QUOTA USED</div>
+                  <div class="tl-mini-stat-lbl">24H QUOTA EST</div>
                   <div class="tl-mini-stat-val" id="tlQuotaUsed">0.0%</div>
                 </div>
                 <div class="tl-mini-stat">
-                  <div class="tl-mini-stat-lbl">HRS TO RESET</div>
+                  <div class="tl-mini-stat-lbl">UTC RESET</div>
                   <div class="tl-mini-stat-val" id="tlHoursReset">—</div>
                 </div>
               </div>

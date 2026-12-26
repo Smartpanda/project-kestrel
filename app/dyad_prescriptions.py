@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
 import pathlib
@@ -19,6 +20,7 @@ if str(_APP_DIR) not in sys.path:
 import dyad  # noqa: E402
 import model_catalog  # noqa: E402
 from security import read_existing_token  # noqa: E402
+from token_lab_engine import normalize_window  # noqa: E402
 
 
 def _fetch_live_with_reason(
@@ -447,19 +449,35 @@ def kestrel_grade(
     run_dir: str | pathlib.Path,
     *,
     days: int = 7,
+    window: str | None = None,
     live_url: str | None = None,
     live_usage: dict[str, Any] | None = None,
     prefer_live: bool = True,
 ) -> dict[str, Any]:
     """Return compact rubric v2 grade prescription (<120 tokens)."""
-    window_days = max(1, min(90, dyad._safe_nonneg_int(days, 7)))
+    if window is not None and str(window).strip():
+        target_window, window_secs = normalize_window(window, default="7d")
+    else:
+        raw_days = dyad._safe_nonneg_int(days, 7)
+        if raw_days == 0:
+            target_window, window_secs = ("all", None)
+        else:
+            target_window, window_secs = normalize_window(max(1, min(365, raw_days)), default="7d")
+
+    if target_window == "all" or window_secs is None:
+        window_days = 0
+    elif target_window == "24h":
+        window_days = 1
+    else:
+        window_days = max(1, int(round(window_secs / 86400.0)))
+
     source = "offline"
     usage = live_usage
     usage_reason: str | None = None
     degraded: list[str] = []
 
     if prefer_live and live_url and usage is None:
-        usage, usage_reason = _fetch_live_with_reason(live_url, "/api/usage", run_dir)
+        usage, usage_reason = _fetch_live_with_reason(live_url, f"/api/usage?window={target_window}", run_dir)
         if usage is not None:
             source = "live"
     elif usage is not None:
@@ -473,7 +491,17 @@ def kestrel_grade(
         eng = _load_token_lab_engine(run_dir)
         if eng is not None:
             try:
-                usage = eng.get_usage()
+                get_usage_fn = eng.get_usage
+                accepts_window = False
+                try:
+                    sig = inspect.signature(get_usage_fn)
+                    accepts_window = (
+                        "window" in sig.parameters
+                        or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+                    )
+                except (TypeError, ValueError):
+                    accepts_window = False
+                usage = get_usage_fn(window=target_window) if accepts_window else get_usage_fn()
             except Exception as exc:
                 usage = None
                 degraded.append(f"token_lab_error:{type(exc).__name__}")
@@ -486,6 +514,12 @@ def kestrel_grade(
     lock_adh_pct = round(dyad._safe_nonneg_float(rubric.get("lean_call_rate_pct"), 0.0), 1)
     glide = rubric.get("glide_path") if isinstance(rubric.get("glide_path"), dict) else {}
     delta_g = dyad._collapse_ws(str(glide.get("mode") or "CRUISE")) or "CRUISE"
+    raw_dg = glide.get("delta_g")
+    delta_g_offset = (
+        round(float(raw_dg), 2)
+        if isinstance(raw_dg, (int, float)) and not isinstance(raw_dg, bool) and math.isfinite(raw_dg)
+        else None
+    )
     flags = rubric.get("anti_cobra_flags") if isinstance(rubric.get("anti_cobra_flags"), dict) else {}
     active_flags = [dyad._collapse_ws(str(k)) for k, v in flags.items() if v and dyad._collapse_ws(str(k))]
     top_flag = active_flags[0] if active_flags else "none"
@@ -500,7 +534,7 @@ def kestrel_grade(
         rx = "hold glide discipline"
 
     summary = dyad._clip_summary(
-        f"KESTREL GRADE [{source} {window_days}d] {grade} ({score}) "
+        f"KESTREL GRADE [{source} {target_window}] {grade} ({score}) "
         f"| med={dyad._fmt_k(median_t_task)} S1={s1_pct}% lock={lock_adh_pct}% "
         f"dG={delta_g} flag={top_flag} | rx: {rx}"
     )
@@ -511,12 +545,14 @@ def kestrel_grade(
         "fallback_reason": fallback_reason,
         "degraded": degraded,
         "days": window_days,
+        "window": target_window,
         "grade": grade,
         "score": score,
         "median_t_task": median_t_task,
         "s1_pct": s1_pct,
         "lock_adherence_pct": lock_adh_pct,
         "delta_g": delta_g,
+        "delta_g_offset": delta_g_offset,
         "top_flag": top_flag,
         "active_flags": active_flags,
         "action": rx,

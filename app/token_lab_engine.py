@@ -44,6 +44,43 @@ MAX_CONVERSATIONS = 300
 SPARK_SAMPLES = 24
 NODE_ONLINE_TTL_S = 15 * 60
 
+VALID_WINDOWS: tuple[str, ...] = ("24h", "7d", "30d", "all")
+
+
+def _parse_window_token(raw: str | int | None) -> tuple[str, float | None] | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        if raw == 0:
+            return ("all", None)
+        if 1 <= raw <= 365:
+            return ("24h", 86400.0) if raw == 1 else (f"{raw}d", float(raw) * 86400.0)
+        return None
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip().lower()
+    if not s:
+        return None
+    if s in ("all", "max", "0"):
+        return ("all", None)
+    if s in ("24h", "1d", "1"):
+        return ("24h", 86400.0)
+    num_s = s[:-1] if s.endswith("d") else s
+    if num_s.isascii() and num_s.isdigit():
+        n = int(num_s)
+        if 1 <= n <= 365:
+            return ("24h", 86400.0) if n == 1 else (f"{n}d", float(n) * 86400.0)
+    return None
+
+
+def normalize_window(raw: str | int | None, default: str = "7d") -> tuple[str, float | None]:
+    """Normalize a cohort window token to (canonical_label, window_seconds_or_None)."""
+    fallback = _parse_window_token(default) or ("7d", 7 * 86400.0)
+    if raw is None:
+        return fallback
+    parsed = _parse_window_token(raw)
+    return parsed if parsed is not None else fallback
+
 
 def classify_model(model_name: str, default: str = "OTHER") -> str:
     """Map model string case-insensitively to the Project Kestrel model catalog."""
@@ -67,6 +104,12 @@ def _parse_iso_ts(value: Any) -> float:
     if not isinstance(value, str) or not value.strip():
         return 0.0
     raw = value.strip()
+    try:
+        num = float(raw)
+        if math.isfinite(num) and num >= 0.0:
+            return num / 1000.0 if num > 1e12 else num
+    except ValueError:
+        pass
     if raw.endswith("Z"):
         raw = raw[:-1] + "+00:00"
     try:
@@ -425,8 +468,20 @@ class TokenLabEngine:
         self,
         convs: list[dict[str, Any]],
         flights: list[dict[str, Any]],
+        convs_24h: list[dict[str, Any]] | None = None,
+        *,
+        now_dt: dt.datetime | None = None,
     ) -> dict[str, Any]:
-        now_ts = time.time()
+        if now_dt is not None:
+            now_utc = (
+                now_dt.astimezone(dt.timezone.utc)
+                if now_dt.tzinfo is not None
+                else now_dt.replace(tzinfo=dt.timezone.utc)
+            )
+            now_ts = now_utc.timestamp()
+        else:
+            now_utc = dt.datetime.now(dt.timezone.utc)
+            now_ts = time.time()
         cutoff_24h = now_ts - 86400.0
         total_calls = 0
         lean_calls = 0
@@ -489,14 +544,47 @@ class TokenLabEngine:
         s1_rate = round((s1_hits / conv_count) * 100.0, 1) if conv_count else 100.0
         lean_rate = round((lean_calls / total_calls) * 100.0, 1) if total_calls else 100.0
         median_t_task = int(statistics.median(task_totals)) if task_totals else 0
-        depth2_pct = round((depth2_ok / subagent_count) * 100.0, 1) if subagent_count else 100.0
+        if subagent_count > 0:
+            depth2_pct = round((depth2_ok / subagent_count) * 100.0, 1)
+        elif lock_breaches_total > 0 or subagent_over_110k > 0:
+            depth2_pct = 0.0
+        else:
+            depth2_pct = 100.0
+
+        # Glide path derived from recent 24h utilization heuristic
+        skew_ceiling = now_ts + 300.0
+        glide_convs = convs_24h if convs_24h is not None else convs
+        tokens_24h = 0
+        for c in glide_convs:
+            ts = _parse_iso_ts(c.get("updated_at")) or _safe_float(c.get("updated_ts"))
+            if cutoff_24h <= ts <= skew_ceiling:
+                tokens_24h += _safe_int(c.get("total_tokens"))
+        quota_used_pct = round(min(100.0, (tokens_24h / 5_000_000.0) * 100.0), 1)
+        elapsed_hours = now_utc.hour + now_utc.minute / 60.0 + now_utc.second / 3600.0
+        hours_to_reset = round(max(0.5, 24.0 - elapsed_hours), 1)
+        target_burn_pct = round(min(100.0, ((24.0 - hours_to_reset) / 24.0) * 100.0), 1)
+        delta_g = round(max(-1.0, min(1.0, (quota_used_pct - target_burn_pct) / 100.0)), 2)
+        if quota_used_pct >= 90.0 or delta_g > 0.15:
+            mode = "CONSERVE"
+        elif delta_g < -0.15 and quota_used_pct < 65.0:
+            mode = "AFTERBURNER"
+        else:
+            mode = "CRUISE"
 
         # Anti-cobra heuristics
         small_multi_turn = sum(1 for c in convs if _safe_int(c.get("call_count")) >= 12 and _safe_int(c.get("peak_context")) < 35_000)
         salami_slice = bool(conv_count >= 5 and (small_multi_turn / max(1, conv_count)) > 0.35)
         starvation_loop = bool(lock_breaches_24h >= 3 and s1_rate < 60.0)
         shuttle_tax = bool(subagent_count >= 4 and depth2_pct < 75.0)
-        thrust_hoarding = bool(total_calls >= 20 and lean_rate < 55.0)
+        in_final_quarter = (hours_to_reset <= 6.0) or (target_burn_pct >= 75.0)
+        has_subagents = (subagent_count > 0) or (neon_shard_flights > 0) or (helium_leaf_flights > 0)
+        thrust_hoarding = bool(
+            in_final_quarter
+            and delta_g < -0.25
+            and quota_used_pct < 50.0
+            and total_calls >= 10
+            and not has_subagents
+        )
 
         penalty = 0.0
         penalty += min(30.0, (100.0 - s1_rate) * 0.4)
@@ -512,23 +600,6 @@ class TokenLabEngine:
             penalty += 5.0
         score = int(max(0, min(100, round(100.0 - penalty))))
         grade = _grade_from_score(score)
-
-        # Glide path derived from recent 24h utilization heuristic
-        tokens_24h = sum(
-            _safe_int(c.get("total_tokens"))
-            for c in convs
-            if (_parse_iso_ts(c.get("updated_at")) or _safe_float(c.get("updated_ts"))) >= cutoff_24h
-        )
-        quota_used_pct = round(min(100.0, (tokens_24h / 5_000_000.0) * 100.0), 1)
-        hours_to_reset = round(max(0.5, 24.0 - (dt.datetime.now(dt.timezone.utc).hour + dt.datetime.now(dt.timezone.utc).minute / 60.0)), 1)
-        target_burn_pct = round(min(100.0, ((24.0 - hours_to_reset) / 24.0) * 100.0), 1)
-        delta_g = round(quota_used_pct - target_burn_pct, 1)
-        if quota_used_pct >= 90.0 or delta_g > 15.0:
-            mode = "CONSERVE"
-        elif delta_g < -15.0 and quota_used_pct < 65.0:
-            mode = "AFTERBURNER"
-        else:
-            mode = "CRUISE"
 
         return {
             "version": "2.0",
@@ -562,7 +633,11 @@ class TokenLabEngine:
             },
         }
 
-    def get_usage(self, conversation_id: str | None = None) -> dict[str, Any]:
+    def get_usage(
+        self,
+        conversation_id: str | None = None,
+        window: str | int | None = "7d",
+    ) -> dict[str, Any]:
         with self._lock:
             self._load_nodes_locked()
             nodes_copy = dict(self._nodes)
@@ -680,6 +755,30 @@ class TokenLabEngine:
                     return {"ok": True, "conversation": public_c}
             return {"ok": False, "error": "not_found"}
 
+        norm_window, window_secs = normalize_window(window, default="7d")
+        if window_secs is not None:
+            cutoff_ts = now_ts - window_secs
+            window_convs = [
+                c
+                for c in all_convs
+                if (c_ts := (_parse_iso_ts(c.get("updated_at")) or _safe_float(c.get("updated_ts")))) > 0
+                and c_ts >= cutoff_ts
+            ]
+            window_flights = []
+            for fl in flights:
+                fl_ts = (
+                    _parse_iso_ts(fl.get("timestamp"))
+                    or _parse_iso_ts(fl.get("ts"))
+                    or _parse_iso_ts(fl.get("updated_at"))
+                    or _parse_iso_ts(fl.get("created_at"))
+                )
+                if fl_ts > 0 and fl_ts < cutoff_ts:
+                    continue
+                window_flights.append(fl)
+        else:
+            window_convs = list(all_convs)
+            window_flights = list(flights)
+
         family_totals: dict[str, int] = {k: 0 for k in MODEL_CATALOG}
         recent_family_totals: dict[str, int] = {k: 0 for k in MODEL_CATALOG}
         model_agg: dict[str, dict[str, Any]] = {}
@@ -687,7 +786,7 @@ class TokenLabEngine:
         total_calls = 0
         total_tokens = 0
 
-        for c in all_convs:
+        for c in window_convs:
             fam = str(c.get("family") or "OTHER")
             if fam not in family_totals:
                 fam = "OTHER"
@@ -747,7 +846,7 @@ class TokenLabEngine:
             )
 
         conv_rows = []
-        for c in all_convs[:MAX_CONVERSATIONS]:
+        for c in window_convs[:MAX_CONVERSATIONS]:
             row = {
                 "id": c["id"],
                 "title": c["title"],
@@ -770,7 +869,9 @@ class TokenLabEngine:
             "generated": _now_iso(),
             "last_push": last_push,
             "host_name": self.host_name,
-            "total_conversations": len(all_convs),
+            "window": norm_window,
+            "all_time_conversations": len(all_convs),
+            "total_conversations": len(window_convs),
             "total_calls": total_calls,
             "total_tokens": total_tokens,
             "family_totals": family_totals,
@@ -780,7 +881,7 @@ class TokenLabEngine:
             "conversations": conv_rows,
             "models": sorted(model_agg.keys()),
             "model_catalog": list(MODEL_CATALOG),
-            "rubric_v2": self._compute_rubric_v2(all_convs, flights),
+            "rubric_v2": self._compute_rubric_v2(window_convs, window_flights, convs_24h=all_convs),
         }
 
     def get_quota(self, live_state: dict[str, Any] | None = None) -> dict[str, Any]:
