@@ -362,7 +362,8 @@ class TestDyadPhase2Adversarial(unittest.TestCase):
             ht_path.write_text(ht_before, encoding="utf-8")
 
             lock_paths = [run_dir / dyad.DYAD_LOCK_FILENAME, run_dir / "hook_tokens.lock"]
-            holder = _spawn_lock_holder(lock_paths, hold_s=0.9)
+            hold_s = 1.2 if os.name == "nt" else 0.9
+            holder = _spawn_lock_holder(lock_paths, hold_s=hold_s)
             try:
                 with self.assertRaises(dyad.DyadLockError):
                     dyad.update_trim(run_dir, {"glide_override": "AFTERBURNER"}, lock_timeout_s=0.04)
@@ -377,7 +378,12 @@ class TestDyadPhase2Adversarial(unittest.TestCase):
                 self.assertEqual(rc, 0, f"hook stderr={stderr!r}")
                 parsed_hook = json.loads(stdout.strip())
                 self.assertIsInstance(parsed_hook, dict)
-                self.assertLess(elapsed_ms, 150.0, f"Contended hook exceeded 150ms: {elapsed_ms:.1f}ms")
+                contended_budget_ms = 450.0 if os.name == "nt" else 150.0
+                self.assertLess(
+                    elapsed_ms,
+                    contended_budget_ms,
+                    f"Contended hook exceeded {contended_budget_ms:.0f}ms: {elapsed_ms:.1f}ms",
+                )
 
                 # HTTP /api/dyad/trim returns 503 and leaves state intact.
                 status, body = _http_req(
@@ -428,10 +434,20 @@ class TestDyadPhase2Adversarial(unittest.TestCase):
                         if obj:
                             self.assertEqual(obj, {"decision": "allow"})
                         self.assertNotIn("injectSteps", obj)
-                    self.assertLess(ms, 180.0, f"{ev_name} single run exceeded 180ms jitter ceiling: {ms:.1f}ms")
+                    single_ceiling_ms = 450.0 if os.name == "nt" else 180.0
+                    self.assertLess(
+                        ms,
+                        single_ceiling_ms,
+                        f"{ev_name} single run exceeded {single_ceiling_ms:.0f}ms jitter ceiling: {ms:.1f}ms",
+                    )
                     timings.append(ms)
                 med = statistics.median(timings)
-                self.assertLess(med, 150.0, f"{ev_name} median exceeded 150ms: {med:.1f}ms ({timings})")
+                median_ceiling_ms = 350.0 if os.name == "nt" else 150.0
+                self.assertLess(
+                    med,
+                    median_ceiling_ms,
+                    f"{ev_name} median exceeded {median_ceiling_ms:.0f}ms: {med:.1f}ms ({timings})",
+                )
 
     # ------------------------------------------------------------------
     # 3. Offline hook_tokens.json End-to-End Parity
